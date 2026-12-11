@@ -147,7 +147,7 @@ test("accounts follow priority: main first, next when limited, back to main when
   const c = hub.create({ name: "A", cwd: tmp() });
   assert.equal(c.account, "a2");
   assert.equal(await hub.send(c.id, "x"), "a2");
-  hub.forceLimit("a2");
+  hub.limitedUntil.a2 = Date.now() + 60_000; // 메인 한도 걸림
   assert.equal(await hub.send(c.id, "y"), "a1");
   hub.limitedUntil.a2 = 0; // 메인 한도 풀림
   assert.equal(await hub.send(c.id, "z"), "a2");
@@ -232,4 +232,28 @@ test("account ID is the logged-in email, falling back to the name; addAccount va
   assert.throws(() => hub.addAccount("a3", path.join(tmp(), "x")), /이미 있다/);
   assert.throws(() => hub.addAccount("a4", d3), /이미 등록된 폴더/);
   assert.throws(() => hub.addAccount("bad name!"), /영문/);
+});
+
+test("AskUserQuestion: answers go into the tool input; an empty reply denies", async () => {
+  const input = { questions: [{ question: "Q?", header: "h", options: [] }] };
+  const mk = (reply) => new Hub({ accounts: [{ name: "a1", dir: tmp() }], ask: async () => reply });
+  const chat = { id: "c" };
+  assert.deepEqual(await mk({ answers: { "Q?": "A" } }).permission(chat, "AskUserQuestion", input), { behavior: "allow", updatedInput: { ...input, answers: { "Q?": "A" } } });
+  assert.equal((await mk({}).permission(chat, "AskUserQuestion", input)).behavior, "deny");
+});
+
+test("usage maps plan windows per account and reports a failing account as {error}", async () => {
+  const win = (utilization) => ({ utilization, resets_at: "2026-01-01T00:00:00Z" });
+  const run = ({ options }) => ({
+    close() {},
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
+      if (options.env.CLAUDE_CONFIG_DIR.endsWith("bad")) throw new Error("boom");
+      return { subscription_type: "pro", rate_limits: { five_hour: win(13), seven_day: win(null), seven_day_opus: null } };
+    },
+  });
+  const hub = new Hub({ run, accounts: [{ name: "a1", dir: tmp() }, { name: "a2", dir: path.join(tmp(), "bad") }] });
+  assert.deepEqual(await hub.usage(), [
+    { name: "a1", plan: "pro", windows: [{ label: "5시간", pct: 13, resetsAt: Date.parse("2026-01-01T00:00:00Z") }] },
+    { name: "a2", error: "boom" },
+  ]);
 });

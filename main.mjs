@@ -53,6 +53,7 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.handle("loginAccount", (_, name) => hub.loginAccount(name));
+  ipcMain.handle("usage", () => hub.usage());
   ipcMain.handle("mcpStatus", (_, account) => hub.mcpStatus(account));
   ipcMain.handle("mcpLogin", (_, account, server) => hub.mcpLogin(account, server));
   ipcMain.handle("setOptions", (_, id, opts) => hub.setOptions(id, opts));
@@ -65,7 +66,6 @@ app.whenReady().then(() => {
     asks.get(id)?.resolve(answer);
     asks.delete(id);
   });
-  ipcMain.handle("forceLimit", (_, name) => hub.forceLimit(name));
 
   win = new BrowserWindow({
     width: 1280,

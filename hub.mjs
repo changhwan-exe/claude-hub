@@ -328,7 +328,6 @@ export class Hub {
         },
         mcpServers: { hub: this.hubTools(chat) },
         allowedTools: ["mcp__hub__list_sessions", "mcp__hub__send_to_session"],
-        disallowedTools: ["AskUserQuestion"], // shortcut: 화면에 질문 카드가 없어서 막음. 질문은 일반 답변으로 온다.
         canUseTool: (toolName, input, { suggestions }) => this.permission(chat, toolName, input, suggestions),
       },
     });
@@ -337,6 +336,12 @@ export class Hub {
   }
 
   async permission(chat, toolName, input, suggestions) {
+    // 선택형 질문: 화면이 {answers: {질문: 답}} 을 돌려주면 그 답을 도구 입력에 실어 허용한다.
+    if (toolName === "AskUserQuestion") {
+      const r = await this.ask(chat.id, { toolName, input });
+      if (!r?.answers) return { behavior: "deny", message: "사용자가 질문에 답하지 않았다." };
+      return { behavior: "allow", updatedInput: { ...input, answers: r.answers } };
+    }
     const { allow, always } = await this.ask(chat.id, { toolName, input });
     if (!allow) return { behavior: "deny", message: "사용자가 거부했다." };
     return { behavior: "allow", updatedInput: input, ...(always && suggestions ? { updatedPermissions: suggestions } : {}) };
@@ -437,8 +442,8 @@ export class Hub {
     }
   }
 
-  // 계정의 MCP 서버 상태. 메시지를 보내지 않는 빈 세션을 띄워 연결이 끝날 때까지(최대 30초) 기다린다.
-  async mcpStatus(name, { tries = 30, wait = 1000 } = {}) {
+  // 메시지를 보내지 않는 빈 세션을 그 계정으로 띄워 fn(q) 를 돌리고 닫는다.
+  async probe(name, fn) {
     const account = this.accounts.find((a) => a.name === name);
     const q = this.run({
       prompt: (async function* () {
@@ -447,6 +452,15 @@ export class Hub {
       options: { cwd: os.homedir(), env: envFor(account), settingSources: ["user", "project", "local"] },
     });
     try {
+      return await fn(q);
+    } finally {
+      q.close();
+    }
+  }
+
+  // 계정의 MCP 서버 상태. 연결이 끝날 때까지(최대 30초) 기다린다.
+  mcpStatus(name, { tries = 30, wait = 1000 } = {}) {
+    return this.probe(name, async (q) => {
       let st = [];
       for (let i = 0; i < tries; i++) {
         st = await q.mcpServerStatus();
@@ -454,9 +468,31 @@ export class Hub {
         await new Promise((r) => setTimeout(r, wait));
       }
       return st.map((s) => ({ name: s.name, status: s.status, error: s.error ? String(s.error) : null }));
-    } finally {
-      q.close();
-    }
+    });
+  }
+
+  // 계정별 플랜 사용량: 5시간·7일(·모델별) 창의 사용 %와 풀리는 시각. 못 가져오면 그 계정은 {error}.
+  // shortcut: SDK 의 실험 API(usage_EXPERIMENTAL...). 모양이 바뀌면 여기만 고친다.
+  async usage() {
+    const one = async (a) => {
+      try {
+        const u = await this.probe(a.name, (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
+        if (!u.rate_limits) return { name: a.name, plan: u.subscription_type, windows: [] };
+        const r = u.rate_limits;
+        const rows = [
+          ["5시간", r.five_hour],
+          ["7일", r.seven_day],
+          ["7일 Opus", r.seven_day_opus],
+          ["7일 Sonnet", r.seven_day_sonnet],
+          ...(r.model_scoped ?? []).map((m) => [`7일 ${m.display_name}`, m]),
+        ];
+        const windows = rows.filter(([, w]) => w && w.utilization != null).map(([label, w]) => ({ label, pct: w.utilization, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null }));
+        return { name: a.name, plan: u.subscription_type, windows };
+      } catch (e) {
+        return { name: a.name, error: e.message };
+      }
+    };
+    return Promise.all(this.accounts.map(one));
   }
 
   // claude 명령을 그 계정 폴더로 실행한다(브라우저 OAuth 가 뜬다). 결과는 Claude Code 가 계정 폴더에 저장한다.
@@ -499,11 +535,5 @@ export class Hub {
     account.id = accountId(account.dir);
     this.emit("accounts", this.accountStatus());
     return r;
-  }
-
-  // 개발용: 계정을 한도로 표시해 전환을 시험한다.
-  forceLimit(name, ms = 60_000) {
-    this.limitedUntil[name] = Date.now() + ms;
-    this.emit("accounts", this.accountStatus());
   }
 }
