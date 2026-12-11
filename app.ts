@@ -1020,10 +1020,13 @@ $("input").onpaste = (e) => {
   e.preventDefault();
   addFiles(files);
 };
-// 창 어디에 놓아도 파일이 열리지 않게(창이 그 파일로 넘어가 버리지 않게) 막고, 이미지는 첨부한다.
+// 창 어디에 놓아도 파일이 열리지 않게(창이 그 파일로 넘어가 버리지 않게) 막는다. 폴더면 그 폴더에 새 채팅, 아니면 이미지 첨부.
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => {
   e.preventDefault();
+  const dir = [...(e.dataTransfer?.items ?? [])].find((it) => it.webkitGetAsEntry()?.isDirectory)?.getAsFile();
+  const cwd = dir && hub.pathOf(dir);
+  if (cwd) return void newChat(cwd);
   if (S.cur) addFiles([...(e.dataTransfer?.files ?? [])]);
 });
 

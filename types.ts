@@ -170,4 +170,5 @@ export interface Events {
 export interface HubBridge {
   call: <K extends keyof Api>(name: K, ...args: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>>;
   on: <K extends keyof Events>(event: K, fn: (data: Events[K]) => void) => void;
+  pathOf: (file: File) => string; // 끌어다 놓은 파일·폴더의 경로(모르면 "")
 }
