@@ -1,5 +1,6 @@
 // 여러 Claude 계정을 한 계정처럼: 채팅마다 Agent SDK 세션 하나, 한도가 걸리면 다른 계정으로 세션을 옮겨 이어간다.
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentDefinition, EffortLevel, McpSdkServerConfigWithInstance, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,6 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import type { Account, AccountStatus, ArtifactInfo, SlashInfo, AskReply, AskRequest, Chat, CliResult, Events, ImageIn, McpServerStatus, Message, TodoItem, Usage, UsageWindow } from "./types.ts";
 
 // SDK 와 같은 버전의 claude 실행 파일(mcp login 처럼 SDK 에 없는 명령을 돌릴 때).
 export function cliPath() {
@@ -15,61 +17,69 @@ export function cliPath() {
 }
 
 // 계정 폴더에 로그인된 계정의 ID(이메일). 로그인 전이면 null.
-const oauthOf = (dir) => {
+interface OAuthAccount {
+  emailAddress?: string;
+  organizationType?: string;
+  userRateLimitTier?: string;
+  organizationRateLimitTier?: string;
+}
+const oauthOf = (dir: string): OAuthAccount | null => {
   try {
     return JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount ?? null;
   } catch {
     return null;
   }
 };
-export const accountId = (dir) => oauthOf(dir)?.emailAddress ?? null;
+export const accountId = (dir: string): string | null => oauthOf(dir)?.emailAddress ?? null;
 
 // 플랜 이름: "Free", "Pro", "Max ×5"(요금제 등급 문자열의 숫자 + x), "Team"... 로그인 전이면 null.
 // shortcut: 모르는 플랜 이름은 organizationType 을 그대로 대문자화해 보여 준다. 새 플랜이 나오면 아래 표에 한 줄 추가.
-export function accountPlan(dir) {
+export function accountPlan(dir: string): string | null {
   const o = oauthOf(dir);
   const type = String(o?.organizationType ?? "").replace(/^claude_/, "");
   if (!type) return null;
-  const name = { free: "Free", pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise" }[type] ?? type[0].toUpperCase() + type.slice(1);
-  const x = type === "max" ? /(\d+)x/i.exec(o.userRateLimitTier ?? o.organizationRateLimitTier ?? "")?.[1] : null;
+  const names: Record<string, string> = { free: "Free", pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise" };
+  const name = names[type] ?? type[0].toUpperCase() + type.slice(1);
+  const x = type === "max" ? /(\d+)x/i.exec(o?.userRateLimitTier ?? o?.organizationRateLimitTier ?? "")?.[1] : null;
   return x ? `${name} ×${x}` : name;
 }
-const label = (a) => a.id ?? a.name;
+const label = (a: Account): string => a.id ?? a.name;
 
-const envFor = (account) => ({ ...process.env, CLAUDE_CONFIG_DIR: account.dir, CLAUDE_HUB: "1" });
+const envFor = (account: Account) => ({ ...process.env, CLAUDE_CONFIG_DIR: account.dir, CLAUDE_HUB: "1" });
 
 // shortcut: 기본 ~/.claude 는 claude2 와 같은 계정이라 뺐다. 계정이 늘면 여기에 한 줄 추가.
-export const ACCOUNTS = [
+export const ACCOUNTS: Account[] = [
   { name: "claude2", dir: path.join(os.homedir(), ".claude-2") },
   { name: "claude3", dir: path.join(os.homedir(), ".claude-3") },
 ];
 
 const FIVE_HOURS = 5 * 3600_000;
+const ARTIFACT_PUBLISH = /claude-artifacts__(publish_version|publish_files|edit_version)$/;
 const CONTINUE = "(계정 사용 한도로 직전 작업이 중단돼 다른 계정으로 옮겨 왔다. 중단된 곳부터 이어서 계속해라.)";
 
 // Claude Code 가 세션 파일을 두는 폴더 이름: 경로의 영숫자 아닌 글자를 모두 '-' 로.
-export const encodeCwd = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, "-");
+export const encodeCwd = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, "-");
 
 // 한도에 걸렸으면 풀리는 시각(ms), 아니면 null.
-export function limitResetAt(m, now = Date.now()) {
+export function limitResetAt(m: SDKMessage, now = Date.now()): number | null {
   if (m.type === "rate_limit_event" && m.rate_limit_info?.status === "rejected") {
     const s = m.rate_limit_info.resetsAt;
     return s ? s * 1000 : now + FIVE_HOURS;
   }
-  if (m.type === "result" && m.is_error && /usage limit|limit reached|hit your limit/i.test(String(m.result ?? m.errors ?? ""))) {
+  if (m.type === "result" && m.is_error && /usage limit|limit reached|hit your limit/i.test(String(("result" in m ? m.result : m.errors) ?? ""))) {
     return now + FIVE_HOURS;
   }
   return null;
 }
 
 // from 이 to 에게 보내면 대기 사슬이 다시 from 으로 돌아오는가(교착).
-export function makesCycle(waiting, from, to) {
-  for (let at = to, seen = 0; at && seen < 100; at = waiting.get(at), seen++) if (at === from) return true;
+export function makesCycle(waiting: Map<string, string>, from: string, to: string): boolean {
+  for (let at: string | undefined = to, seen = 0; at && seen < 100; at = waiting.get(at), seen++) if (at === from) return true;
   return false;
 }
 
 // 세션 파일(+ 같은 이름의 부속 폴더)을 다른 계정 폴더로 덮어써서 복사. 원본이 없으면 false.
-export function copySession(fromDir, toDir, cwd, sessionId) {
+export function copySession(fromDir: string, toDir: string, cwd: string, sessionId: string): boolean {
   const rel = path.join("projects", encodeCwd(cwd));
   const src = path.join(fromDir, rel, `${sessionId}.jsonl`);
   if (!fs.existsSync(src)) return false;
@@ -80,12 +90,12 @@ export function copySession(fromDir, toDir, cwd, sessionId) {
   return true;
 }
 
-const text = (t) => ({ content: [{ type: "text", text: t }] });
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
 // 자동 모드의 역할 에이전트. 역할에 필요한 도구만 줘서(MCP·스킬 제외) 맡길 때마다 드는 시작 비용을 줄인다.
 const READ = ["Read", "Glob", "Grep"];
 const REPORT = "끝나면 바꾼 파일, 확인한 것, 남은 문제를 짧게 보고하라.";
-export const AGENTS = {
+export const AGENTS: Record<string, AgentDefinition> = {
   architect: {
     description: "구조 설계, 여러 모듈에 걸친 변경 계획, 원인이 불분명한 어려운 버그 분석. 코드는 고치지 않고 설계안·원인·단계별 계획을 보고한다.",
     prompt: `너는 설계 담당이다. 코드를 읽고 근거를 들어 설계안이나 원인과 단계별 계획을 낸다. 파일은 고치지 않는다. ${REPORT}`,
@@ -127,7 +137,15 @@ const LEAD = `자동 모드: 너는 리드다.
 - advisor 도구는 coder 용이니 직접 부르지 않는다.`;
 
 // 채팅별 모델 선택지. "" 은 계정 settings.json 을 따른다.
-export const MODELS = [
+interface ModelDef {
+  id: string;
+  label: string;
+  model?: string;
+  effort?: string;
+  advisor?: string;
+  auto?: boolean;
+}
+export const MODELS: ModelDef[] = [
   { id: "auto", label: "자동 (리드 Opus medium + 역할 에이전트)", model: "opus", effort: "medium", advisor: "opus", auto: true },
   { id: "", label: "기본 (계정 설정)" },
   { id: "opus", label: "Opus 5.5", model: "opus" },
@@ -139,22 +157,22 @@ export const MODELS = [
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 
 // 채팅 설정을 SDK 옵션으로. 바뀌었는지 비교할 key 도 같이.
-export function modelOptions(chat) {
+export function modelOptions(chat: { account: string; model?: string; effort?: string }) {
   const m = MODELS.find((x) => x.id === (chat.model ?? "")) ?? MODELS[1];
   const effort = chat.effort || m.effort;
   const opts = {
     ...(m.model ? { model: m.model } : {}),
     ...(m.advisor ? { settings: { advisorModel: m.advisor } } : {}),
-    ...(effort ? { effort } : {}),
+    ...(effort ? { effort: effort as EffortLevel } : {}),
     ...(m.auto ? { agents: AGENTS } : {}),
   };
   return { opts, key: `${chat.account}|${m.id}|${chat.effort ?? ""}`, lead: m.auto ? LEAD : "" };
 }
 
 // 계정의 claude.ai 동기화 플러그인: 이름 → 폴더. 폴더 이름 끝의 "~g2" 같은 꼬리는 뗀다.
-export function syncedPlugins(dir) {
+export function syncedPlugins(dir: string): Record<string, string> {
   const root = path.join(dir, "plugins", "synced");
-  const out = {};
+  const out: Record<string, string> = {};
   if (!fs.existsSync(root)) return out;
   for (const bucket of fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()))
     for (const e of fs.readdirSync(path.join(root, bucket.name), { withFileTypes: true }))
@@ -163,57 +181,134 @@ export function syncedPlugins(dir) {
 }
 
 // 이 계정엔 없고 다른 계정엔 있는 동기화 플러그인 → SDK plugins 옵션. 계정이 바뀌어도 같은 플러그인을 쓰게.
-export function extraPlugins(account, accounts) {
+export function extraPlugins(account: Account, accounts: Account[]) {
   const mine = syncedPlugins(account.dir);
-  const add = {};
+  const add: Record<string, string> = {};
   for (const a of accounts)
     if (a !== account) for (const [name, p] of Object.entries(syncedPlugins(a.dir))) if (!(name in mine) && !(name in add)) add[name] = p;
-  return Object.values(add).map((p) => ({ type: "local", path: p }));
+  return Object.values(add).map((p) => ({ type: "local" as const, path: p }));
+}
+
+// SDK 에 넣는 사용자 메시지 내용: 글자 하나이거나, 글자+이미지 블록들.
+type Content = SDKUserMessage["message"]["content"];
+
+// 아티팩트 복사본 저장소(앱 데이터 artifacts/<slug>/). main 이 주입하고, 화면 미리보기가 hub-artifact:// 로 읽는다.
+export interface ArtifactStore {
+  write(slug: string, rel: string, data: string | Buffer): void;
+  read(slug: string, rel: string): string | null;
+}
+const NO_ARTIFACTS: ArtifactStore = { write() {}, read: () => null };
+
+// 채팅 하나의 실행 상태(저장 안 함). q: 떠 있는 SDK 세션, current: 지금 처리 중인 요청.
+interface Turn {
+  prompt: string;
+  images?: ImageIn[];
+  resolve: (reply: string) => void;
+}
+interface Runtime {
+  queue: Turn[];
+  current: Turn | null;
+  q: Query | null;
+  give: ((content: Content) => void) | null;
+  limited: number | null;
+  key?: string;
+  timer?: ReturnType<typeof setTimeout>;
+  artifactCalls: Map<string, { name: string; input: Record<string, unknown> }>; // 아티팩트 게시 도구 호출(결과가 올 때까지)
+}
+// 차례가 끝났을 때 finish 가 읽는 결과(SDK 의 result 메시지 또는 세션이 끊겼을 때 만든 것).
+interface Outcome {
+  result?: string;
+  subtype?: string;
+  is_error?: boolean;
+}
+interface HubOptions {
+  chats?: Chat[];
+  save?: (all: Chat[]) => void;
+  emit?: (event: keyof Events, data: Events[keyof Events]) => void;
+  ask?: (chatId: string, req: AskRequest) => Promise<AskReply>;
+  run?: typeof query;
+  accounts?: Account[];
+  log?: (entry: unknown) => void;
+  order?: string[];
+  saveOrder?: (names: string[]) => void;
+  saveAccounts?: (list: { name: string; dir: string }[]) => void;
+  saveImage?: (bytes: Buffer, mediaType: string) => string; // 저장하고 id 를 돌려준다
+  artifacts?: ArtifactStore;
 }
 
 export class Hub {
   // chats: 저장된 채팅 배열, save(): 저장, emit(event, data): 화면에 알림, ask(chatId, req): 권한 질문 → {allow, always}
   // order: 계정 우선순위(첫째가 메인), saveOrder(order): 그 순서 저장
-  constructor({ chats = [], save = () => {}, emit = () => {}, ask, run = query, accounts = ACCOUNTS, log = () => {}, order = [], saveOrder = () => {}, saveAccounts = () => {} }) {
-    Object.assign(this, { chats, save, emit, ask, run, log, saveOrder, saveAccounts });
-    const rank = (a) => (order.includes(a.name) ? order.indexOf(a.name) : order.length);
+  chats: Chat[];
+  save: (all: Chat[]) => void;
+  emit: (event: keyof Events, data: Events[keyof Events]) => void;
+  ask: NonNullable<HubOptions["ask"]>;
+  run: typeof query;
+  log: (entry: unknown) => void;
+  saveOrder: (names: string[]) => void;
+  saveAccounts: (list: { name: string; dir: string }[]) => void;
+  saveImage: (bytes: Buffer, mediaType: string) => string;
+  artifacts: ArtifactStore;
+  accounts: Account[];
+  limitedUntil: Record<string, number> = {}; // 계정 이름 → 풀리는 시각(ms)
+  rt = new Map<string, Runtime>(); // 채팅 id → 실행 상태(저장 안 함)
+  waiting = new Map<string, string>(); // 채팅 id → 그 채팅이 결과를 기다리는 상대 채팅 id
+  commandCache = new Map<string, SlashInfo[]>(); // 계정 이름 → 슬래시 명령 목록(앱을 켠 동안 유지)
+
+  // ask 를 안 주면 모든 권한 질문을 거부한다.
+  constructor({ chats = [], save = () => {}, emit = () => {}, ask = async () => ({}), run = query, accounts = ACCOUNTS, log = () => {}, order = [], saveOrder = () => {}, saveAccounts = () => {}, saveImage = () => "", artifacts = NO_ARTIFACTS }: HubOptions) {
+    this.chats = chats;
+    this.save = save;
+    this.emit = emit;
+    this.ask = ask;
+    this.run = run;
+    this.log = log;
+    this.saveOrder = saveOrder;
+    this.saveAccounts = saveAccounts;
+    this.saveImage = saveImage;
+    this.artifacts = artifacts;
+    const rank = (a: Account) => (order.includes(a.name) ? order.indexOf(a.name) : order.length);
     this.accounts = accounts.map((a) => ({ ...a, id: accountId(a.dir), plan: accountPlan(a.dir) })).sort((a, b) => rank(a) - rank(b));
-    this.limitedUntil = {}; // 계정 이름 → 풀리는 시각(ms)
-    this.rt = new Map(); // 채팅 id → 실행 상태(저장 안 함)
-    this.waiting = new Map(); // 채팅 id → 그 채팅이 결과를 기다리는 상대 채팅 id
   }
 
-  accountStatus(now = Date.now()) {
+  // 이름으로 계정을 찾는다. 채팅이 가리키는 계정이라 없으면 코드 오류다.
+  account(name: string): Account {
+    const a = this.accounts.find((x) => x.name === name);
+    if (!a) throw new Error(`no account ${name}`);
+    return a;
+  }
+
+  accountStatus(now = Date.now()): AccountStatus[] {
     return this.accounts.map((a) => ({ name: a.name, id: label(a), plan: a.plan, loggedIn: !!a.id, limitedUntil: this.limitedUntil[a.name] > now ? this.limitedUntil[a.name] : null }));
   }
 
   // 계정 우선순위를 바꾼다. 첫째가 메인. 진행 중인 채팅은 다음 메시지부터 따라간다.
-  setOrder(names) {
+  setOrder(names: string[]) {
     this.accounts.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
     this.saveOrder(this.accounts.map((a) => a.name));
     this.emit("accounts", this.accountStatus());
   }
 
   // 우선순위대로 보고 한도 안 걸린 첫 계정.
-  pickAccount(now = Date.now()) {
+  pickAccount(now = Date.now()): Account | null {
     return this.accounts.find((a) => !(this.limitedUntil[a.name] > now)) ?? null;
   }
 
   // 이 채팅이 쓸 계정: 고정한 계정이 쓸 수 있으면 그 계정, 한도에 걸렸거나 고정이 없으면 우선순위 자동 선택.
-  pickFor(chat, now = Date.now()) {
-    const pinned = chat.pin && this.accounts.find((a) => a.name === chat.pin);
+  pickFor(chat: Chat, now = Date.now()): Account | null {
+    const pinned = chat.pin ? this.accounts.find((a) => a.name === chat.pin) : undefined;
     return pinned && !(this.limitedUntil[pinned.name] > now) ? pinned : this.pickAccount(now);
   }
 
   // 채팅의 계정을 고정한다(""/null 이면 자동). 다음 메시지부터 적용된다.
-  setAccount(chatId, name) {
+  setAccount(chatId: string, name: string | null) {
     const chat = this.find(chatId);
     if (!chat) return;
     chat.pin = this.accounts.some((a) => a.name === name) ? name : null;
     this.changed(chat);
   }
 
-  rename(chatId, title) {
+  rename(chatId: string, title: string) {
     const chat = this.find(chatId);
     if (!chat) return;
     chat.title = String(title ?? "").trim().slice(0, 80);
@@ -221,33 +316,33 @@ export class Hub {
   }
 
   // 채팅의 모델·노력 설정. 다음 메시지부터 적용된다.
-  setOptions(chatId, { model, effort }) {
+  setOptions(chatId: string, { model, effort }: { model: string; effort: string }) {
     const chat = this.find(chatId);
     if (!chat) return;
     Object.assign(chat, { model, effort });
     this.changed(chat);
   }
 
-  find(nameOrId) {
+  find(nameOrId: string): Chat | undefined {
     return this.chats.find((c) => c.id === nameOrId) ?? this.chats.find((c) => c.name === nameOrId);
   }
 
   // 이름은 위임 대상을 가리키는 열쇠라 겹치지 않게 뒤에 번호를 붙인다.
-  uniqueName(base) {
+  uniqueName(base: string): string {
     let name = base;
     for (let i = 2; this.chats.some((c) => c.name === name); i++) name = `${base} ${i}`;
     return name;
   }
 
   // model·effort 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
-  create({ name, cwd, model = "auto", effort = "" }) {
-    const chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin: null, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, messages: [] };
+  create({ name, cwd, model = "auto", effort = "" }: { name?: string; cwd: string; model?: string; effort?: string }): Chat {
+    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin: null, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, messages: [], todos: [] };
     this.chats.push(chat);
     this.changed(chat);
     return chat;
   }
 
-  remove(chatId) {
+  remove(chatId: string) {
     this.rt.get(chatId)?.q?.close();
     this.rt.delete(chatId);
     this.chats = this.chats.filter((c) => c.id !== chatId);
@@ -255,45 +350,46 @@ export class Hub {
     this.emit("removed", chatId);
   }
 
-  changed(chat) {
+  changed(chat: Chat) {
     this.save(this.chats);
     this.emit("chat", chat);
   }
 
-  note(chat, msg) {
+  note(chat: Chat, msg: Message) {
     chat.messages.push(msg);
     this.changed(chat);
   }
 
   // 채팅에 메시지를 넣고, 그 차례의 최종 답변 텍스트로 끝나는 Promise.
-  send(chatId, body, from = null) {
+  send(chatId: string, body: string, from: string | null = null, images: ImageIn[] = []): Promise<string> {
     const chat = this.find(chatId);
     if (!chat) return Promise.reject(new Error(`no chat ${chatId}`));
-    const sender = from && this.find(from);
+    const sender = from ? this.find(from) : undefined;
     // 제목을 안 정했으면 첫 메시지 첫 줄로.
     if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
-    this.note(chat, { role: "user", text: body, from: sender?.name ?? null });
+    const saved = images.map((i) => this.saveImage(Buffer.from(i.data, "base64"), i.mediaType)).filter(Boolean);
+    this.note(chat, { role: "user", text: body, from: sender?.name ?? null, ...(saved.length ? { images: saved } : {}) });
     const prompt = sender ? `[from ${sender.name}] ${body}` : body;
     return new Promise((resolve) => {
       const rt = this.runtime(chat);
-      rt.queue.push({ prompt, resolve });
+      rt.queue.push({ prompt, images, resolve });
       this.pump(chat);
     });
   }
 
-  stop(chatId) {
+  stop(chatId: string) {
     const rt = this.rt.get(chatId);
-    if (rt?.current) rt.q.interrupt().catch(() => {});
+    if (rt?.current) rt.q?.interrupt().catch(() => {});
   }
 
-  runtime(chat) {
+  runtime(chat: Chat): Runtime {
     let rt = this.rt.get(chat.id);
-    if (!rt) this.rt.set(chat.id, (rt = { queue: [], current: null, q: null, give: null, limited: null }));
+    if (!rt) this.rt.set(chat.id, (rt = { queue: [], current: null, q: null, give: null, limited: null, artifactCalls: new Map() }));
     return rt;
   }
 
   // 이전 차례가 끝났을 때만 다음 메시지를 SDK에 넣는다 → 요청과 결과가 1:1.
-  pump(chat) {
+  pump(chat: Chat) {
     const rt = this.runtime(chat);
     if (rt.current || !rt.queue.length) return;
     // 매 차례 우선순위가 가장 높은 쓸 수 있는 계정으로: 한도에 걸렸으면 다음 계정으로, 메인이 풀리면 메인으로 돌아온다.
@@ -306,12 +402,18 @@ export class Hub {
       rt.q = null;
     }
     if (!rt.q) this.start(chat);
-    rt.current = rt.queue.shift();
-    rt.give(rt.current.prompt);
+    const turn = rt.queue.shift()!;
+    rt.current = turn;
+    // 이미지가 있으면 글자 블록 뒤에 이미지 블록을 붙인다.
+    rt.give?.(
+      turn.images?.length
+        ? [{ type: "text", text: turn.prompt }, ...turn.images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType as "image/png", data: i.data } }))]
+        : turn.prompt,
+    );
     this.emit("busy", { id: chat.id, busy: true });
   }
 
-  retryLater(chat) {
+  retryLater(chat: Chat) {
     const at = Math.min(...Object.values(this.limitedUntil));
     this.note(chat, { role: "system", text: `모든 계정이 한도에 걸렸다. ${new Date(at).toLocaleTimeString()} 에 자동으로 다시 시작한다.` });
     clearTimeout(this.runtime(chat).timer);
@@ -319,9 +421,9 @@ export class Hub {
   }
 
   // 세션을 다른 계정으로 옮긴다. 다음 pump 에서 새 계정으로 resume.
-  moveTo(chat, next) {
+  moveTo(chat: Chat, next: Account) {
     const rt = this.runtime(chat);
-    const from = this.accounts.find((a) => a.name === chat.account);
+    const from = this.account(chat.account);
     // 먼저 닫아서 대화 파일 끝까지 써진 뒤에 복사한다.
     rt.q?.close();
     rt.q = null;
@@ -331,19 +433,24 @@ export class Hub {
     this.changed(chat);
   }
 
-  start(chat) {
+  start(chat: Chat) {
     const rt = this.runtime(chat);
-    const account = this.accounts.find((a) => a.name === chat.account);
+    const account = this.account(chat.account);
     const { opts, key, lead } = modelOptions(chat);
     rt.key = key;
     const plugins = extraPlugins(account, this.accounts);
-    let wake = null;
-    const inbox = [];
-    rt.give = (prompt) => (wake ? (wake(prompt), (wake = null)) : inbox.push(prompt));
-    async function* input() {
+    let wake: ((content: Content) => void) | null = null;
+    const inbox: Content[] = [];
+    rt.give = (content) => {
+      if (wake) {
+        wake(content);
+        wake = null;
+      } else inbox.push(content);
+    };
+    async function* input(): AsyncGenerator<SDKUserMessage> {
       for (;;) {
-        const prompt = inbox.shift() ?? (await new Promise((r) => (wake = r)));
-        yield { type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null };
+        const content = inbox.shift() ?? (await new Promise<Content>((r) => (wake = r)));
+        yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
       }
     }
     const q = this.run({
@@ -371,7 +478,7 @@ export class Hub {
     this.consume(chat, q);
   }
 
-  async permission(chat, toolName, input, suggestions) {
+  async permission(chat: Chat, toolName: string, input: Record<string, unknown>, suggestions?: PermissionUpdate[]): Promise<PermissionResult> {
     // 선택형 질문: 화면이 {answers: {질문: 답}} 을 돌려주면 그 답을 도구 입력에 실어 허용한다.
     if (toolName === "AskUserQuestion") {
       const r = await this.ask(chat.id, { toolName, input });
@@ -383,7 +490,7 @@ export class Hub {
     return { behavior: "allow", updatedInput: input, ...(always && suggestions ? { updatedPermissions: suggestions } : {}) };
   }
 
-  async consume(chat, q) {
+  async consume(chat: Chat, q: Query) {
     const rt = this.runtime(chat);
     try {
       for await (const m of q) {
@@ -396,22 +503,122 @@ export class Hub {
           chat.sessionId = m.session_id;
           this.changed(chat);
         }
-        if (m.type === "assistant" && !m.parent_tool_use_id) {
-          for (const b of m.message.content) {
-            if (b.type === "text" && b.text.trim()) this.note(chat, { role: "assistant", text: b.text });
-            if (b.type === "tool_use") this.note(chat, { role: "tool", text: `${b.name} ${JSON.stringify(b.input).slice(0, 300)}` });
-          }
+        this.record(chat, m);
+        if (m.type === "result") {
+          this.summarize(chat, m);
+          this.finish(chat, m);
         }
-        if (m.type === "result") this.finish(chat, m);
       }
       if (rt.q === q) this.ended(chat, "세션이 끝났다");
     } catch (e) {
-      if (rt.q === q) this.ended(chat, `세션 오류: ${e.message}`);
+      if (rt.q === q) this.ended(chat, `세션 오류: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
+  // SDK 메시지 하나를 채팅 기록으로. 모르는 종류는 버리고, 아는 종류만 구조를 붙여 남긴다.
+  record(chat: Chat, m: SDKMessage) {
+    if (m.type === "assistant" && !m.parent_tool_use_id) {
+      for (const b of m.message.content) {
+        if (b.type === "text" && b.text.trim()) this.note(chat, { role: "assistant", text: b.text, account: chat.account });
+        else if (b.type === "thinking" && b.thinking?.trim()) this.note(chat, { role: "thinking", text: b.thinking, account: chat.account });
+        else if (b.type === "tool_use") this.toolUse(chat, b.id, b.name, (b.input ?? {}) as Record<string, unknown>);
+      }
+    } else if (m.type === "user" && !m.parent_tool_use_id && Array.isArray(m.message.content)) {
+      for (const b of m.message.content) if (b.type === "tool_result") this.toolResult(chat, b);
+    } else if (m.type === "system") {
+      // 훅·알림 같은 터미널 쪽 안내. 종류를 가리지 않고 한 줄로 보여 준다(새 종류가 생겨도 최소한 보이게).
+      if (m.subtype === "informational") this.note(chat, { role: "notice", text: m.content, level: m.level });
+      else if (m.subtype === "notification" && m.priority !== "low") this.note(chat, { role: "notice", text: m.text, level: m.priority === "medium" ? "notice" : "warning" });
+      else if (m.subtype === "hook_response" && m.outcome !== "success") this.note(chat, { role: "notice", text: `훅 ${m.hook_name} ${m.outcome === "error" ? "실패" : "취소됨"}: ${(m.stderr || m.output).trim().slice(0, 300)}`, level: "warning" });
+    }
+  }
+
+  // 도구 호출을 기록한다. 저장이 커지지 않게 긴 입력 값은 잘라 둔다(아티팩트 게시용 원본은 따로 잠깐 쥔다).
+  toolUse(chat: Chat, id: string, name: string, input: Record<string, unknown>) {
+    if (name === "TodoWrite" && Array.isArray(input.todos)) {
+      chat.todos = input.todos.flatMap((t: Partial<TodoItem>) => (t && typeof t.content === "string" ? [{ content: t.content, status: t.status ?? "pending", ...(t.activeForm ? { activeForm: t.activeForm } : {}) }] : []));
+      return this.changed(chat);
+    }
+    if (ARTIFACT_PUBLISH.test(name)) this.runtime(chat).artifactCalls.set(id, { name, input });
+    const clipped = Object.fromEntries(Object.entries(input).map(([k, v]) => [k, typeof v === "string" && v.length > 8000 ? `${v.slice(0, 8000)}…` : v]));
+    this.note(chat, { role: "tool", text: `${name} ${JSON.stringify(clipped).slice(0, 300)}`, tool: { id, name, input: clipped } });
+  }
+
+  // 도구 결과를 그 호출 카드에 붙인다. 아티팩트 게시면 아티팩트 카드도 만든다.
+  toolResult(chat: Chat, b: { tool_use_id: string; content?: unknown; is_error?: boolean }) {
+    const blocks = Array.isArray(b.content) ? (b.content as { type: string; text?: string; source?: { type: string; media_type: string; data: string } }[]) : [];
+    const texts = typeof b.content === "string" ? [b.content] : blocks.flatMap((x) => (x.type === "text" && x.text ? [x.text] : []));
+    const images = blocks.flatMap((x) => (x.type === "image" && x.source?.type === "base64" ? [this.saveImage(Buffer.from(x.source.data, "base64"), x.source.media_type)] : [])).filter(Boolean);
+    const card = [...chat.messages].reverse().find((x) => x.tool?.id === b.tool_use_id);
+    if (card?.tool) {
+      card.tool.result = { text: texts.join("\n").slice(0, 4000), isError: !!b.is_error, ...(images.length ? { images } : {}) };
+      this.changed(chat);
+    }
+    const call = this.runtime(chat).artifactCalls.get(b.tool_use_id);
+    this.runtime(chat).artifactCalls.delete(b.tool_use_id);
+    if (!b.is_error) this.artifactCard(chat, texts, call);
+  }
+
+  // 게시 결과(JSON 의 slug·url)나 결과 속 claude.ai/artifact 링크로 아티팩트 카드를 만들거나 갱신한다.
+  artifactCard(chat: Chat, texts: string[], call?: { name: string; input: Record<string, unknown> }) {
+    let info: Omit<ArtifactInfo, "preview"> | null = null;
+    for (const t of texts) {
+      try {
+        const j = JSON.parse(t);
+        if (typeof j?.slug === "string" && typeof j.url === "string") info = { slug: j.slug, title: String(j.title ?? ""), url: j.url, version: String(j.version ?? "") };
+      } catch {}
+      if (info) break;
+    }
+    if (!info) {
+      const link = /https:\/\/claude\.ai\/artifact\/([\w-]+)/.exec(texts.join("\n"));
+      if (link) info = { slug: link[1], title: "", url: link[0], version: "" };
+    }
+    if (!info || !/^[\w-]+$/.test(info.slug)) return;
+    if (call) this.storeArtifact(info.slug, call);
+    const art: ArtifactInfo = { ...info, preview: this.artifacts.read(info.slug, "index.html") !== null };
+    const old = chat.messages.find((x) => x.artifact?.slug === art.slug);
+    if (old) {
+      Object.assign(old, { text: art.title || old.text, artifact: { ...art, title: art.title || old.artifact?.title || "" } });
+      this.changed(chat);
+    } else this.note(chat, { role: "artifact", text: art.title || art.url, artifact: art });
+  }
+
+  // 게시한 내용을 앱 데이터에 복사해 둔다. 실패해도 채팅은 그대로(미리보기만 없음).
+  storeArtifact(slug: string, call: { name: string; input: Record<string, unknown> }) {
+    const { name, input } = call;
+    try {
+      if (name.endsWith("publish_version") && typeof input.content === "string") this.artifacts.write(slug, "index.html", input.content);
+      else if (name.endsWith("publish_files") && Array.isArray(input.files)) {
+        for (const f of input.files as { as?: string; path?: string }[]) {
+          if (!f.as || !f.path || fs.statSync(f.path).size > 20 * 1024 * 1024) continue;
+          this.artifacts.write(slug, f.as, fs.readFileSync(f.path));
+        }
+      } else if (name.endsWith("edit_version") && Array.isArray(input.edits)) {
+        const rel = typeof input.path === "string" ? input.path : "index.html";
+        let doc = this.artifacts.read(slug, rel);
+        if (doc === null) return; // 이 앱이 만들지 않은 아티팩트: 복사본이 없다
+        for (const e of input.edits as { old_text: string; new_text: string }[]) {
+          if (doc.split(e.old_text).length !== 2) return; // 서버는 정확히 1회일 때만 적용한다. 어긋나면 낡은 복사본을 두지 않는다
+          doc = doc.replace(e.old_text, () => e.new_text);
+        }
+        this.artifacts.write(slug, rel, doc);
+      }
+    } catch {}
+  }
+
+  // 차례가 끝나면 소요 시간·토큰·비용 한 줄. 한도로 끊긴 차례(곧 이어서 다시 돎)는 남기지 않는다.
+  summarize(chat: Chat, m: SDKMessage) {
+    if (m.type !== "result" || this.runtime(chat).limited) return;
+    const u = m.usage;
+    // total_cost_usd 는 세션 누적값이라 이전 값과의 차이가 이번 차례 비용이다.
+    const prev = chat.lastCost ?? (chat.messages.some((x) => x.role === "turn") ? null : 0);
+    chat.lastCost = m.total_cost_usd;
+    const turn = { ms: m.duration_ms, inTokens: (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0), outTokens: u?.output_tokens ?? 0, costUsd: prev === null ? null : Math.max(0, m.total_cost_usd - prev) };
+    this.note(chat, { role: "turn", text: `${Math.round(turn.ms / 1000)}초`, turn, account: chat.account });
+  }
+
   // 세션 프로세스가 끝났으면 버리고, 진행 중이던 요청은 오류로 끝낸다. 다음 메시지에서 resume 으로 새로 띄운다.
-  ended(chat, why) {
+  ended(chat: Chat, why: string) {
     const rt = this.runtime(chat);
     rt.q = null;
     if (!rt.current) return;
@@ -419,7 +626,7 @@ export class Hub {
     this.finish(chat, { result: `(${why})` });
   }
 
-  finish(chat, m) {
+  finish(chat: Chat, m: Outcome) {
     const rt = this.runtime(chat);
     const item = rt.current;
     rt.current = null;
@@ -442,7 +649,7 @@ export class Hub {
     this.pump(chat);
   }
 
-  hubTools(chat) {
+  hubTools(chat: Chat): McpSdkServerConfigWithInstance {
     return createSdkMcpServer({
       name: "hub",
       tools: [
@@ -465,7 +672,7 @@ export class Hub {
   }
 
   // chat 이 target 채팅에 일을 맡기고 그 최종 답변을 받는다.
-  async delegate(chat, target, message) {
+  async delegate(chat: Chat, target: string, message: string): Promise<string> {
     const t = this.find(target);
     if (!t) return `"${target}" 채팅이 없다. list_sessions 로 이름을 확인해라.`;
     if (t.id === chat.id) return "자기 자신에게는 보낼 수 없다.";
@@ -478,11 +685,24 @@ export class Hub {
     }
   }
 
+  // 입력창의 "/" 목록: 그 채팅이 쓰는 계정의 명령·스킬과 설명. 떠 있는 세션이 있으면 그걸로, 없으면 빈 세션을 잠깐 띄워 묻는다.
+  async commands(chatId: string): Promise<SlashInfo[]> {
+    const chat = this.find(chatId);
+    if (!chat) return [];
+    const live = this.rt.get(chat.id)?.q;
+    const hit = this.commandCache.get(chat.account);
+    if (hit && !live) return hit;
+    const list = await (live ? live.supportedCommands() : this.probe(chat.account, (q) => q.supportedCommands()));
+    const out = list.map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint }));
+    this.commandCache.set(chat.account, out);
+    return out;
+  }
+
   // 메시지를 보내지 않는 빈 세션을 그 계정으로 띄워 fn(q) 를 돌리고 닫는다.
-  async probe(name, fn) {
-    const account = this.accounts.find((a) => a.name === name);
+  async probe<T>(name: string, fn: (q: Query) => Promise<T>): Promise<T> {
+    const account = this.account(name);
     const q = this.run({
-      prompt: (async function* () {
+      prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
         await new Promise(() => {});
       })(),
       options: { cwd: os.homedir(), env: envFor(account), settingSources: ["user", "project", "local"] },
@@ -495,9 +715,9 @@ export class Hub {
   }
 
   // 계정의 MCP 서버 상태. 연결이 끝날 때까지(최대 30초) 기다린다.
-  mcpStatus(name, { tries = 30, wait = 1000 } = {}) {
+  mcpStatus(name: string, { tries = 30, wait = 1000 } = {}): Promise<McpServerStatus[]> {
     return this.probe(name, async (q) => {
-      let st = [];
+      let st: Awaited<ReturnType<Query["mcpServerStatus"]>> = [];
       for (let i = 0; i < tries; i++) {
         st = await q.mcpServerStatus();
         if (!st.some((s) => s.status === "pending")) break;
@@ -509,30 +729,32 @@ export class Hub {
 
   // 계정별 플랜 사용량: 5시간·7일(·모델별) 창의 사용 %와 풀리는 시각. 못 가져오면 그 계정은 {error}.
   // shortcut: SDK 의 실험 API(usage_EXPERIMENTAL...). 모양이 바뀌면 여기만 고친다.
-  async usage() {
-    const one = async (a) => {
+  async usage(): Promise<Usage[]> {
+    const one = async (a: Account): Promise<Usage> => {
       try {
         const u = await this.probe(a.name, (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
-        if (!u.rate_limits) return { name: a.name, plan: u.subscription_type, windows: [] };
+        const plan = u.subscription_type ?? undefined;
+        if (!u.rate_limits) return { name: a.name, plan, windows: [] };
         const r = u.rate_limits;
-        const rows = [
+        const rows: [string, { utilization: number | null; resets_at: string | null } | null | undefined][] = [
           ["5시간", r.five_hour],
           ["7일", r.seven_day],
           ["7일 Opus", r.seven_day_opus],
           ["7일 Sonnet", r.seven_day_sonnet],
-          ...(r.model_scoped ?? []).map((m) => [`7일 ${m.display_name}`, m]),
+          ...(r.model_scoped ?? []).map((m): [string, typeof m] => [`7일 ${m.display_name}`, m]),
         ];
-        const windows = rows.filter(([, w]) => w && w.utilization != null).map(([label, w]) => ({ label, pct: w.utilization, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null }));
-        return { name: a.name, plan: u.subscription_type, windows };
+        const windows: UsageWindow[] = [];
+        for (const [label, w] of rows) if (w && w.utilization != null) windows.push({ label, pct: w.utilization, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null });
+        return { name: a.name, plan, windows };
       } catch (e) {
-        return { name: a.name, error: e.message };
+        return { name: a.name, error: e instanceof Error ? e.message : String(e) };
       }
     };
     return Promise.all(this.accounts.map(one));
   }
 
   // claude 명령을 그 계정 폴더로 실행한다(브라우저 OAuth 가 뜬다). 결과는 Claude Code 가 계정 폴더에 저장한다.
-  runCli(account, args, cli = cliPath()) {
+  runCli(account: Account, args: string[], cli = cliPath()): Promise<CliResult> {
     return new Promise((resolve) => {
       let out = "";
       const p = spawn(cli, args, { env: envFor(account), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -544,15 +766,15 @@ export class Hub {
     });
   }
 
-  async mcpLogin(name, server, cli) {
-    const r = await this.runCli(this.accounts.find((a) => a.name === name), ["mcp", "login", server], cli);
+  async mcpLogin(name: string, server: string, cli?: string): Promise<CliResult> {
+    const r = await this.runCli(this.account(name), ["mcp", "login", server], cli);
     // 그 계정으로 돌고 있는 채팅은 다시 띄우지 않고 서버만 다시 연결한다.
     if (r.ok) for (const c of this.chats) if (c.account === name) this.rt.get(c.id)?.q?.reconnectMcpServer(server).catch(() => {});
     return r;
   }
 
   // 새 계정을 목록 끝에 넣고 저장한다. dir 을 안 주면 ~/.claude-<name>.
-  addAccount(name, dir) {
+  addAccount(name: string, dir?: string | null) {
     name = String(name ?? "").trim();
     if (!/^[\w-]+$/.test(name)) throw new Error("이름은 영문·숫자·_·- 만 쓸 수 있다.");
     if (this.accounts.some((a) => a.name === name)) throw new Error(`"${name}" 계정이 이미 있다.`);
@@ -564,8 +786,8 @@ export class Hub {
   }
 
   // 그 계정으로 로그인(`claude auth login`). 끝나면 ID 를 다시 읽는다.
-  async loginAccount(name, cli) {
-    const account = this.accounts.find((a) => a.name === name);
+  async loginAccount(name: string, cli?: string): Promise<CliResult> {
+    const account = this.account(name);
     fs.mkdirSync(account.dir, { recursive: true });
     const r = await this.runCli(account, ["auth", "login"], cli);
     account.id = accountId(account.dir);

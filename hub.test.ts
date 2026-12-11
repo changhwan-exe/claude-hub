@@ -3,19 +3,30 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Hub, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.mjs";
+import type { query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { Hub, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.ts";
+import type { AskReply, Chat } from "./types.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
+
+// 가짜 SDK 는 진짜 메시지 모양을 다 갖추지 않으므로, 타입이 요구하는 자리에서만 여기서 한 번 캐스팅한다.
+type Msg = Record<string, unknown>;
+type Reply = (account: string, prompt: string) => AsyncIterable<Msg>;
+type FakeArgs = { prompt: AsyncIterable<SDKUserMessage>; options: { env: Record<string, string>; resume?: string; cwd: string } };
+type FakeQuery = AsyncGenerator<Msg> & { interrupt?: () => Promise<void>; close?: () => void };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const asRun = (f: (args: any) => unknown) => f as unknown as typeof query;
+const asMsg = (m: Msg) => m as unknown as SDKMessage;
 
 test("encodeCwd matches Claude Code folder names", () => {
   assert.equal(encodeCwd("C:\\Users\\me\\Documents\\001_personal_projects\\claude-hub"), "C--Users-me-Documents-001-personal-projects-claude-hub");
 });
 
 test("limitResetAt", () => {
-  assert.equal(limitResetAt({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 100 } }), 100_000);
-  assert.equal(limitResetAt({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 100 } }), null);
-  assert.equal(limitResetAt({ type: "result", is_error: true, result: "Claude AI usage limit reached" }, 0), 5 * 3600_000);
-  assert.equal(limitResetAt({ type: "result", is_error: false, result: "usage limit is a topic" }), null);
+  assert.equal(limitResetAt(asMsg({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: 100 } })), 100_000);
+  assert.equal(limitResetAt(asMsg({ type: "rate_limit_event", rate_limit_info: { status: "allowed", resetsAt: 100 } })), null);
+  assert.equal(limitResetAt(asMsg({ type: "result", is_error: true, result: "Claude AI usage limit reached" }), 0), 5 * 3600_000);
+  assert.equal(limitResetAt(asMsg({ type: "result", is_error: false, result: "usage limit is a topic" })), null);
 });
 
 test("makesCycle", () => {
@@ -39,32 +50,33 @@ test("copySession copies jsonl and side folder, overwriting", () => {
 });
 
 // 가짜 SDK: 입력마다 reply(account, prompt) 가 돌려준 메시지들을 내보낸다. 세션 파일도 흉내 낸다.
-function fakeRun(reply, log) {
-  return ({ prompt, options }) => {
+function fakeRun(reply: Reply, log: { account: string; resume: string | null }[]) {
+  return asRun(({ prompt, options }: FakeArgs) => {
     const dir = options.env.CLAUDE_CONFIG_DIR;
     const account = path.basename(dir);
     const sid = options.resume ?? "s1";
     log.push({ account, resume: options.resume ?? null });
     const file = path.join(dir, "projects", encodeCwd(options.cwd), `${sid}.jsonl`);
-    const gen = (async function* () {
+    const gen: FakeQuery = (async function* () {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.appendFileSync(file, "");
       yield { type: "system", subtype: "init", session_id: sid };
       for await (const u of prompt) {
-        fs.appendFileSync(file, `${account}:${u.message.content}\n`);
-        yield* reply(account, u.message.content);
+        const content = String(u.message.content);
+        fs.appendFileSync(file, `${account}:${content}\n`);
+        yield* reply(account, content);
       }
     })();
     gen.interrupt = async () => {};
-    gen.close = () => void gen.return();
+    gen.close = () => void gen.return(undefined);
     return gen;
-  };
+  });
 }
 
-const done = (r) => [{ type: "assistant", message: { content: [{ type: "text", text: r }] } }, { type: "result", is_error: false, result: r }];
+const done = (r: string): Msg[] => [{ type: "assistant", message: { content: [{ type: "text", text: r }] } }, { type: "result", is_error: false, result: r }];
 
-function makeHub(reply) {
-  const log = [];
+function makeHub(reply: Reply) {
+  const log: { account: string; resume: string | null }[] = [];
   const accounts = [{ name: "a1", dir: path.join(tmp(), "a1") }, { name: "a2", dir: path.join(tmp(), "a2") }];
   const hub = new Hub({ run: fakeRun(reply, log), accounts, ask: async () => ({ allow: true }) });
   return { hub, log, accounts };
@@ -121,9 +133,9 @@ test("two chats on the same folder get distinct names and can delegate", async (
 
 test("a session that ends without a result fails that request and restarts on the next", async () => {
   let starts = 0;
-  const run = ({ prompt }) => {
+  const run = asRun(({ prompt }: FakeArgs) => {
     const first = starts++ === 0;
-    const gen = (async function* () {
+    const gen: FakeQuery = (async function* () {
       yield { type: "system", subtype: "init", session_id: "s1" };
       for await (const u of prompt) {
         if (first) return; // 프로세스가 결과 없이 끝남
@@ -131,9 +143,9 @@ test("a session that ends without a result fails that request and restarts on th
       }
     })();
     gen.interrupt = async () => {};
-    gen.close = () => void gen.return();
+    gen.close = () => void gen.return(undefined);
     return gen;
-  };
+  });
   const hub = new Hub({ run, accounts: [{ name: "a1", dir: tmp() }] });
   const c = hub.create({ name: "A", cwd: tmp() });
   assert.match(await hub.send(c.id, "one"), /세션이 끝났다/);
@@ -155,10 +167,10 @@ test("accounts follow priority: main first, next when limited, back to main when
 });
 
 test("changing model/effort restarts the same session with the new options", async () => {
-  const seen = [];
-  const { hub } = makeHub(async function* (acc) { yield* done("ok"); });
+  const seen: object[] = [];
+  const { hub } = makeHub(async function* () { yield* done("ok"); });
   const run = hub.run;
-  hub.run = (args) => (seen.push({ model: args.options.model, effort: args.options.effort, advisor: args.options.settings?.advisorModel, resume: args.options.resume ?? null }), run(args));
+  hub.run = asRun((args: Parameters<typeof query>[0]) => (seen.push({ model: args.options?.model, effort: args.options?.effort, advisor: (args.options?.settings as { advisorModel?: string } | undefined)?.advisorModel, resume: args.options?.resume ?? null }), run(args)));
   const c = hub.create({ name: "A", cwd: tmp() });
   await hub.send(c.id, "one");
   await hub.send(c.id, "two"); // 설정 그대로면 다시 띄우지 않는다
@@ -173,10 +185,10 @@ test("changing model/effort restarts the same session with the new options", asy
 test("mcpStatus waits until servers stop pending, then closes the probe session", async () => {
   let calls = 0;
   let closed = false;
-  const run = () => ({
+  const run = asRun(() => ({
     mcpServerStatus: async () => (++calls < 3 ? [{ name: "x", status: "pending" }] : [{ name: "x", status: "needs-auth" }]),
     close: () => (closed = true),
-  });
+  }));
   const hub = new Hub({ run, accounts: [{ name: "a1", dir: tmp() }] });
   assert.deepEqual(await hub.mcpStatus("a1", { wait: 1 }), [{ name: "x", status: "needs-auth", error: null }]);
   assert.equal(calls, 3);
@@ -205,7 +217,7 @@ test("auto mode: lead Opus medium with role agents; manual effort overrides; old
 });
 
 test("extraPlugins loads synced plugins the account lacks, from the other account", () => {
-  const mk = (dir, names) => names.forEach((n) => fs.mkdirSync(path.join(dir, "plugins", "synced", "bucket", n), { recursive: true }));
+  const mk = (dir: string, names: string[]) => names.forEach((n) => fs.mkdirSync(path.join(dir, "plugins", "synced", "bucket", n), { recursive: true }));
   const a = { name: "a", dir: tmp() };
   const b = { name: "b", dir: tmp() };
   mk(a.dir, ["unity", "budget~g2", "exam"]);
@@ -221,14 +233,14 @@ test("account ID is the logged-in email, falling back to the name; addAccount va
   fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@example.com" } }));
   assert.equal(accountId(dir), "me@example.com");
 
-  let saved;
+  let saved: unknown;
   const hub = new Hub({ accounts: [{ name: "a1", dir }, { name: "a2", dir: path.join(tmp(), "a2") }], saveAccounts: (l) => (saved = l) });
   assert.deepEqual(hub.accountStatus().map((a) => [a.id, a.loggedIn]), [["me@example.com", true], ["a2", false]]);
 
   const d3 = path.join(tmp(), "a3");
   hub.addAccount("a3", d3);
   assert.deepEqual(saved, [{ name: "a3", dir: d3 }]); // 코드의 기본 계정은 저장 대상이 아니다
-  assert.equal(hub.accounts.at(-1).name, "a3");
+  assert.equal(hub.accounts.at(-1)?.name, "a3");
   assert.throws(() => hub.addAccount("a3", path.join(tmp(), "x")), /이미 있다/);
   assert.throws(() => hub.addAccount("a4", d3), /이미 등록된 폴더/);
   assert.throws(() => hub.addAccount("bad name!"), /영문/);
@@ -236,21 +248,21 @@ test("account ID is the logged-in email, falling back to the name; addAccount va
 
 test("AskUserQuestion: answers go into the tool input; an empty reply denies", async () => {
   const input = { questions: [{ question: "Q?", header: "h", options: [] }] };
-  const mk = (reply) => new Hub({ accounts: [{ name: "a1", dir: tmp() }], ask: async () => reply });
-  const chat = { id: "c" };
+  const mk = (reply: AskReply) => new Hub({ accounts: [{ name: "a1", dir: tmp() }], ask: async () => reply });
+  const chat = { id: "c" } as Chat;
   assert.deepEqual(await mk({ answers: { "Q?": "A" } }).permission(chat, "AskUserQuestion", input), { behavior: "allow", updatedInput: { ...input, answers: { "Q?": "A" } } });
   assert.equal((await mk({}).permission(chat, "AskUserQuestion", input)).behavior, "deny");
 });
 
 test("usage maps plan windows per account and reports a failing account as {error}", async () => {
-  const win = (utilization) => ({ utilization, resets_at: "2026-01-01T00:00:00Z" });
-  const run = ({ options }) => ({
+  const win = (utilization: number | null) => ({ utilization, resets_at: "2026-01-01T00:00:00Z" });
+  const run = asRun(({ options }: FakeArgs) => ({
     close() {},
     usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => {
       if (options.env.CLAUDE_CONFIG_DIR.endsWith("bad")) throw new Error("boom");
       return { subscription_type: "pro", rate_limits: { five_hour: win(13), seven_day: win(null), seven_day_opus: null } };
     },
-  });
+  }));
   const hub = new Hub({ run, accounts: [{ name: "a1", dir: tmp() }, { name: "a2", dir: path.join(tmp(), "bad") }] });
   assert.deepEqual(await hub.usage(), [
     { name: "a1", plan: "pro", windows: [{ label: "5시간", pct: 13, resetsAt: Date.parse("2026-01-01T00:00:00Z") }] },
@@ -259,7 +271,7 @@ test("usage maps plan windows per account and reports a failing account as {erro
 });
 
 test("accountPlan: plan name from the account folder, Max shows its multiplier", () => {
-  const plan = (o) => {
+  const plan = (o: object | null) => {
     const dir = tmp();
     if (o) fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: o }));
     return accountPlan(dir);
@@ -271,4 +283,129 @@ test("accountPlan: plan name from the account folder, Max shows its multiplier",
   assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_20x" }), "Max ×20");
   assert.equal(plan({ organizationType: "claude_max" }), "Max");
   assert.equal(plan({ organizationType: "claude_team" }), "Team");
+});
+
+test("pinned account is used while it is available, falls back when limited, returns when freed", async () => {
+  const { hub } = makeHub(async function* (acc) { yield* done(acc); });
+  const c = hub.create({ name: "A", cwd: tmp() }); // 자동 = 우선순위 첫째(a1)
+  hub.setAccount(c.id, "a2");
+  assert.equal(await hub.send(c.id, "x"), "a2");
+  hub.limitedUntil.a2 = Date.now() + 60_000;
+  assert.equal(await hub.send(c.id, "y"), "a1"); // 고정한 계정이 한도 → 자동 전환
+  hub.limitedUntil.a2 = 0;
+  assert.equal(await hub.send(c.id, "z"), "a2"); // 풀리면 고정한 계정으로 복귀
+  hub.setAccount(c.id, "");
+  assert.equal(await hub.send(c.id, "w"), "a1"); // 자동으로 되돌림
+  hub.setAccount(c.id, "nope"); // 없는 계정은 자동으로
+  assert.equal(c.pin, null);
+});
+
+test("title comes from the first message, rename wins, new chats inherit model and effort", async () => {
+  const { hub } = makeHub(async function* (acc) { yield* done(acc); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  assert.equal(c.title, "");
+  await hub.send(c.id, "첫 줄 제목\n둘째 줄");
+  assert.equal(c.title, "첫 줄 제목");
+  await hub.send(c.id, "다른 말");
+  assert.equal(c.title, "첫 줄 제목");
+  hub.rename(c.id, "  내 제목 ");
+  assert.equal(c.title, "내 제목");
+  const d = hub.create({ cwd: tmp(), model: "opus", effort: "high" });
+  assert.deepEqual([d.model, d.effort], ["opus", "high"]);
+  assert.deepEqual([hub.create({ cwd: tmp() }).model, hub.create({ cwd: tmp() }).effort], ["auto", ""]);
+});
+
+test("rich messages: tool result pairs with its call, TodoWrite fills todos, thinking/notice/hook/turn are recorded", async () => {
+  let total = 0;
+  const { hub } = makeHub(async function* () {
+    yield { type: "assistant", message: { content: [
+      { type: "thinking", thinking: "생각 중" },
+      { type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } },
+      { type: "tool_use", id: "t2", name: "TodoWrite", input: { todos: [{ content: "a", status: "in_progress", activeForm: "doing a" }, { content: "b", status: "pending" }] } },
+    ] } };
+    yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "text", text: "file.txt" }] }] } };
+    yield { type: "system", subtype: "informational", content: "안내", level: "notice" };
+    yield { type: "system", subtype: "notification", text: "잡음", priority: "low" };
+    yield { type: "system", subtype: "hook_response", hook_name: "H", outcome: "error", output: "", stderr: "bad" };
+    yield { type: "system", subtype: "hook_response", hook_name: "OK", outcome: "success", output: "긴 출력", stderr: "" };
+    yield { type: "assistant", message: { content: [{ type: "text", text: "끝" }] } };
+    total += 0.5; // 세션 누적 비용
+    yield { type: "result", is_error: false, result: "끝", duration_ms: 2400, total_cost_usd: total, usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 7 } };
+  });
+  const c = hub.create({ cwd: tmp() });
+  await hub.send(c.id, "go");
+  assert.equal(c.messages.find((m) => m.tool)?.tool?.result?.text, "file.txt");
+  assert.deepEqual(c.todos, [{ content: "a", status: "in_progress", activeForm: "doing a" }, { content: "b", status: "pending" }]);
+  assert.ok(!c.messages.some((m) => m.tool?.name === "TodoWrite")); // 할 일은 카드로 안 남긴다
+  assert.deepEqual(c.messages.filter((m) => m.role === "thinking" || m.role === "notice").map((m) => [m.role, m.text]), [["thinking", "생각 중"], ["notice", "안내"], ["notice", "훅 H 실패: bad"]]);
+  assert.deepEqual(c.messages.find((m) => m.role === "turn")?.turn, { ms: 2400, inTokens: 100, outTokens: 7, costUsd: 0.5 });
+  assert.equal(c.messages.find((m) => m.role === "assistant")?.account, "a1");
+  await hub.send(c.id, "again"); // 누적 1.0 → 이번 차례 0.5
+  assert.equal(c.messages.filter((m) => m.role === "turn").at(-1)?.turn?.costUsd, 0.5);
+});
+
+test("images are saved by id and sent to the SDK as image blocks after the text", async () => {
+  const seen: unknown[] = [];
+  const run = asRun(({ prompt }: FakeArgs) => {
+    const gen: FakeQuery = (async function* () {
+      yield { type: "system", subtype: "init", session_id: "s1" };
+      for await (const u of prompt) {
+        seen.push(u.message.content);
+        yield* done("ok");
+      }
+    })();
+    gen.interrupt = async () => {};
+    gen.close = () => void gen.return(undefined);
+    return gen;
+  });
+  const saved: string[] = [];
+  const hub = new Hub({ run, accounts: [{ name: "a1", dir: tmp() }], saveImage: (b, t) => (saved.push(`${t}:${b.length}`), `img${saved.length}`) });
+  const c = hub.create({ cwd: tmp() });
+  await hub.send(c.id, "look", null, [{ mediaType: "image/png", data: Buffer.from("abc").toString("base64") }]);
+  assert.deepEqual(saved, ["image/png:3"]);
+  assert.deepEqual(c.messages[0].images, ["img1"]);
+  assert.deepEqual(seen[0], [{ type: "text", text: "look" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "YWJj" } }]);
+  await hub.send(c.id, "plain");
+  assert.equal(seen[1], "plain"); // 이미지가 없으면 그냥 글자
+});
+
+test("artifact cards: publish stores a copy, edit patches it, same slug updates the card, links and failures", () => {
+  const files = new Map<string, string | Buffer>();
+  const artifacts = { write: (s: string, r: string, d: string | Buffer) => void files.set(`${s}/${r}`, d), read: (s: string, r: string) => (files.has(`${s}/${r}`) ? String(files.get(`${s}/${r}`)) : null) };
+  const hub = new Hub({ accounts: [{ name: "a1", dir: tmp() }], artifacts });
+  const c = hub.create({ cwd: tmp() });
+  const res = (version: string) => [JSON.stringify({ slug: "abc-123", title: "T", url: "https://claude.ai/artifact/XYZ", version }), "안내 글"].map((text) => ({ type: "text", text }));
+  const cards = () => c.messages.filter((m) => m.artifact);
+
+  hub.toolUse(c, "p1", "mcp__claude-artifacts__publish_version", { content: "<h1>hi</h1>" });
+  hub.toolResult(c, { tool_use_id: "p1", content: res("v1") });
+  assert.equal(files.get("abc-123/index.html"), "<h1>hi</h1>");
+  assert.deepEqual(cards().map((m) => [m.artifact?.slug, m.artifact?.version, m.artifact?.preview]), [["abc-123", "v1", true]]);
+
+  hub.toolUse(c, "e1", "mcp__claude-artifacts__edit_version", { edits: [{ old_text: "hi", new_text: "yo" }] });
+  hub.toolResult(c, { tool_use_id: "e1", content: res("v2") });
+  assert.equal(files.get("abc-123/index.html"), "<h1>yo</h1>");
+  assert.deepEqual(cards().map((m) => m.artifact?.version), ["v2"]); // 새 카드가 아니라 갱신
+
+  hub.toolUse(c, "e2", "mcp__claude-artifacts__edit_version", { edits: [{ old_text: "없는 글", new_text: "x" }] });
+  hub.toolResult(c, { tool_use_id: "e2", content: res("v3") });
+  assert.equal(files.get("abc-123/index.html"), "<h1>yo</h1>"); // 어긋난 수정은 복사본을 건드리지 않는다
+
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "i.html"), "<link rel=stylesheet href=a/b.css>");
+  fs.writeFileSync(path.join(dir, "b.css"), "p{}");
+  hub.toolUse(c, "f1", "mcp__claude-artifacts__publish_files", { files: [{ as: "index.html", path: path.join(dir, "i.html") }, { as: "a/b.css", path: path.join(dir, "b.css") }] });
+  hub.toolResult(c, { tool_use_id: "f1", content: [{ type: "text", text: JSON.stringify({ slug: "files-1", title: "F", url: "https://claude.ai/artifact/F1" }) }] });
+  assert.equal(files.get("files-1/a/b.css")?.toString(), "p{}");
+
+  hub.toolUse(c, "x1", "mcp__other__thing", {}); // 모르는 도구라도 결과에 링크가 있으면 링크 카드
+  hub.toolResult(c, { tool_use_id: "x1", content: "만들었다 https://claude.ai/artifact/QQQ 끝" });
+  assert.deepEqual(cards().map((m) => [m.artifact?.slug, m.artifact?.preview]), [["abc-123", true], ["files-1", true], ["QQQ", false]]);
+
+  hub.toolUse(c, "bad", "mcp__claude-artifacts__publish_version", { content: "x" });
+  hub.toolResult(c, { tool_use_id: "bad", content: res("v9"), is_error: true });
+  assert.equal(cards().length, 3); // 실패한 게시는 카드를 만들지 않는다
+  hub.toolUse(c, "evil", "mcp__claude-artifacts__publish_version", { content: "x" });
+  hub.toolResult(c, { tool_use_id: "evil", content: [{ type: "text", text: JSON.stringify({ slug: "../x", url: "https://claude.ai/artifact/E" }) }] });
+  assert.equal(cards().length, 3); // 경로로 쓸 수 없는 slug 는 거부
 });

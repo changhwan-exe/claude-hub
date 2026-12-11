@@ -1,0 +1,884 @@
+// 화면 스크립트. 전역 hub(preload)와 marked 는 globals.d.ts 에 선언돼 있다. `npm run build` 가 app.js 로 컴파일한다.
+type Chat = import("./types.ts").Chat;
+type Ask = import("./types.ts").Ask;
+type AccountStatus = import("./types.ts").AccountStatus;
+type Usage = import("./types.ts").Usage;
+type Message = import("./types.ts").Message;
+type ToolInfo = import("./types.ts").ToolInfo;
+type SlashInfo = import("./types.ts").SlashInfo;
+
+// id 가 아는 요소면 그 요소 타입을, 모르면 HTMLElement 를 돌려준다. index.html 의 id 와 같이 고칠 것.
+interface Els {
+  new: HTMLButtonElement;
+  newHere: HTMLButtonElement;
+  del: HTMLButtonElement;
+  refreshUse: HTMLButtonElement;
+  addAcc: HTMLButtonElement;
+  addCancel: HTMLButtonElement;
+  openSettings: HTMLButtonElement;
+  accMain: HTMLButtonElement;
+  mcpAll: HTMLButtonElement;
+  stop: HTMLButtonElement;
+  title: HTMLInputElement;
+  addName: HTMLInputElement;
+  addDir: HTMLInputElement;
+  input: HTMLTextAreaElement;
+  acct: HTMLSelectElement;
+  model: HTMLSelectElement;
+  effort: HTMLSelectElement;
+  theme: HTMLSelectElement;
+  composer: HTMLFormElement;
+  addForm: HTMLFormElement;
+  settings: HTMLDialogElement;
+  addDlg: HTMLDialogElement;
+  lightbox: HTMLDialogElement;
+  zoom: HTMLDialogElement;
+  zoomFrame: HTMLIFrameElement;
+  zoomClose: HTMLButtonElement;
+  attachBtn: HTMLButtonElement;
+  file: HTMLInputElement;
+}
+const $ = <K extends string>(id: K) => document.getElementById(id) as K extends keyof Els ? Els[K] : HTMLElement;
+const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// 답변 속 raw HTML 은 글자로 보여 준다(스크립트·이벤트 속성 차단).
+// 코드 블록은 문법 색(hljs, 색은 테마 변수)과 복사 버튼을 붙인다.
+marked.use({
+  renderer: {
+    html: ({ text }) => esc(text),
+    code: ({ text, lang }) => {
+      const l = (lang ?? "").split(/\s/)[0];
+      const body = l && hljs.getLanguage(l) ? hljs.highlight(text, { language: l, ignoreIllegals: true }).value : esc(text);
+      return `<div class="code"><button type="button" class="copy" data-copy aria-label="코드 복사">복사</button><pre><code class="hljs">${body}</code></pre></div>`;
+    },
+  },
+});
+
+// 입력창에 붙여 둔 이미지(보내기 전). data 는 base64, url 은 미리보기용 data URL.
+interface Attach {
+  mediaType: string;
+  data: string;
+  url: string;
+}
+// 선택형 질문(AskUserQuestion 의 입력)과, 질문마다 고른 것.
+interface Question {
+  question: string;
+  header: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
+}
+interface Picked {
+  sel: string[];
+  otherOn: boolean;
+  other: string;
+}
+// MCP 표: 계정 이름 → (서버 이름 → 상태). 조회 중이면 칸이 없고, 실패하면 null.
+interface McpState {
+  cells: Map<string, Map<string, string> | null>;
+  loading: boolean;
+  busy: boolean;
+}
+
+// unread: 답이 왔는데 아직 안 본 채팅. usage: 계정 이름 → 플랜 사용량. picks: 질문 id → 질문 번호 → 고른 것.
+const S: {
+  chats: Map<string, Chat>;
+  busy: Set<string>;
+  asks: Map<string, Ask>;
+  accounts: AccountStatus[];
+  cur: string | null;
+  unread: Set<string>;
+  usage: Map<string, Usage>;
+  usageLoading: boolean;
+  picks: Record<string, Record<string, Picked>>;
+  collapsed: Set<string>;
+  attach: Attach[];
+  cmds: Map<string, SlashInfo[]>; // 채팅 id → "/" 명령 목록
+  mcp?: McpState;
+} = { chats: new Map(), busy: new Set(), asks: new Map(), accounts: [], cur: null, unread: new Set(), usage: new Map(), usageLoading: false, picks: {}, collapsed: new Set<string>(JSON.parse(localStorage.getItem("collapsed") || "[]")), attach: [], cmds: new Map() };
+
+const curChat = (): Chat | undefined => (S.cur ? S.chats.get(S.cur) : undefined);
+const questionsOf = (a: Ask) => a.input.questions as Question[];
+
+async function init() {
+  const st = await hub.call("state");
+  st.chats.forEach((c) => S.chats.set(c.id, c));
+  st.busy.forEach((id) => S.busy.add(id));
+  st.asks.forEach((a) => S.asks.set(a.id, a));
+  S.accounts = st.accounts;
+  $("model").innerHTML = st.models.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
+  $("effort").innerHTML = st.efforts.map((e) => `<option value="${e}">노력: ${e || "기본"}</option>`).join("");
+  renderList();
+  renderAccounts();
+  loadUsage();
+  setInterval(loadUsage, 10 * 60_000);
+}
+
+async function loadUsage() {
+  if (S.usageLoading) return;
+  S.usageLoading = true;
+  renderAccounts();
+  try {
+    S.usage = new Map((await hub.call("usage")).map((u): [string, Usage] => [u.name, u]));
+  } finally {
+    S.usageLoading = false;
+    renderAccounts();
+  }
+}
+
+hub.on("chat", (c) => {
+  S.chats.set(c.id, c);
+  renderList();
+  if (c.id === S.cur) renderMsgs(), renderMeta();
+});
+hub.on("removed", (id) => {
+  S.chats.delete(id);
+  if (S.cur === id) select(null);
+  renderList();
+});
+hub.on("busy", ({ id, busy }) => {
+  busy ? S.busy.add(id) : S.busy.delete(id);
+  // 끝났는데 그 채팅을 보고 있지 않으면 안 읽음. 한도로 곧바로 이어 시작하면(busy 다시 true) 취소.
+  !busy && (id !== S.cur || !document.hasFocus()) ? S.unread.add(id) : S.unread.delete(id);
+  renderList();
+  if (id === S.cur) renderComposer();
+});
+hub.on("accounts", (a) => {
+  S.accounts = a;
+  renderAccounts();
+});
+hub.on("ask", (a) => {
+  S.asks.set(a.id, a);
+  if (a.chatId === S.cur) renderMsgs();
+  renderList();
+});
+
+const folderName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).pop() || cwd;
+const isWaiting = (c: Chat) => [...S.asks.values()].some((a) => a.chatId === c.id);
+
+// 목록 한 줄에 보일 마지막 대화(내가 한 말이면 "나: ").
+function lastLine(c: Chat) {
+  for (let i = c.messages.length - 1; i >= 0; i--) {
+    const m = c.messages[i];
+    if (m.role === "user" || m.role === "assistant") return `${m.role === "user" ? "나: " : ""}${m.text.replace(/\s+/g, " ").slice(0, 60)}`;
+  }
+  return "새 채팅";
+}
+
+function chatRow(c: Chat) {
+  const unread = S.unread.has(c.id);
+  return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button"${unread ? ' aria-label="안 읽은 답변 있음"' : ""}>
+    <span class="name" title="${esc(c.title || c.name)}">${isWaiting(c) ? "⚠ " : ""}${unread ? '<span class="new" aria-hidden="true">●</span> ' : ""}${esc(c.title || c.name)}</span>${S.busy.has(c.id) ? '<span class="dot" title="작업 중"></span>' : "<span></span>"}
+    <span class="sub">${esc(lastLine(c))}</span></div>`;
+}
+
+// 채팅을 폴더(cwd) 단위로 묶어 보여 준다. 묶음은 접을 수 있고, 접힌 묶음 머리에 안 읽음·질문·작업 중 표시가 올라온다.
+function renderList() {
+  const groups = new Map<string, Chat[]>();
+  for (const c of S.chats.values()) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  $("list").innerHTML = [...groups]
+    .map(([cwd, cs]) => {
+      const closed = S.collapsed.has(cwd);
+      const flags = closed
+        ? `${cs.some(isWaiting) ? "⚠" : ""}${cs.some((c) => S.unread.has(c.id)) ? '<span class="new" aria-hidden="true">●</span>' : ""}${cs.some((c) => S.busy.has(c.id)) ? '<span class="dot" title="작업 중"></span>' : ""}`
+        : "";
+      return `<div class="grp"><div class="gh">
+        <button class="gt" data-fold="${esc(cwd)}" aria-expanded="${!closed}" title="${esc(cwd)}"><span class="caret" aria-hidden="true">▾</span><span class="fn">${esc(folderName(cwd))}</span>${flags}</button>
+        <span class="gc" title="채팅 ${cs.length}개">${cs.length}</span>
+        <button class="gplus" data-newin="${esc(cwd)}" aria-label="${esc(folderName(cwd))} 폴더에 새 채팅" title="이 폴더에 새 채팅">+</button></div>${closed ? "" : cs.map(chatRow).join("")}</div>`;
+    })
+    .join("");
+}
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// 초기화 시각을 "오늘 14:45" / "내일 09:00" / "12/18 09:00" 로.
+function when(ms: number) {
+  const day = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  const d = new Date(ms);
+  return `${day === 0 ? "오늘" : day === 1 ? "내일" : `${d.getMonth() + 1}/${d.getDate()}`} ${clock(ms)}`;
+}
+
+// 계정 카드 안의 사용량: 한도 창(5시간·7일…)마다 사용 %, 막대, 초기화 시각. 창이 둘이면 위아래로 쌓는다.
+function usageHtml(name: string) {
+  const u = S.usage.get(name);
+  if (!u) return `<p class="uhint">${S.usageLoading ? "사용량 확인 중…" : ""}</p>`;
+  if ("error" in u) return `<p class="uhint" title="${esc(u.error)}">사용량을 가져오지 못했어요</p>`;
+  if (!u.windows.length) return `<p class="uhint">플랜 한도 정보가 없어요 (API 키 계정 등)</p>`;
+  return `<div class="uws">${u.windows
+    .map((w) => {
+      const pct = Math.round(w.pct);
+      return `<div class="uw"><div class="uh"><span>${esc(w.label)}${w.resetsAt ? `<span class="rs">${when(w.resetsAt)} 초기화</span>` : ""}</span><b class="${pct >= 80 ? "hot" : ""}">${pct}%</b></div>
+        <span class="bar" role="meter" aria-label="${esc(w.label)} 사용량" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i class="${pct >= 80 ? "hot" : ""}" style="width:${Math.min(pct, 100)}%"></i></span></div>`;
+    })
+    .join("")}</div>`;
+}
+
+// 사이드바의 메인 계정 한 줄: ID, 플랜(한도에 걸렸으면 표시). 사용량은 펼쳤을 때만 보인다.
+function renderMainAccount() {
+  const m = S.accounts[0];
+  if (!m) return ($("accMain").textContent = "계정 없음");
+  $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${m.limitedUntil ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
+}
+
+const togglePop = (open: boolean) => {
+  $("accPop").hidden = !open;
+  $("accMain").setAttribute("aria-expanded", String(open));
+};
+$("accMain").onclick = () => togglePop($("accPop").hidden === true);
+document.addEventListener("click", (e) => $("accounts").contains(e.target as Node) || togglePop(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("accPop").hidden) (togglePop(false), $("accMain").focus());
+});
+
+$("theme").value = localStorage.getItem("theme") || "claude";
+$("theme").onchange = () => {
+  document.documentElement.dataset.theme = $("theme").value;
+  localStorage.setItem("theme", $("theme").value);
+};
+
+function renderAccounts() {
+  renderMainAccount();
+  renderMeta(); // 머리글의 계정 선택지도 같이 갱신
+  $("refreshUse").disabled = S.usageLoading;
+  $("accList").innerHTML = S.accounts
+    .map((a, i) => {
+      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${clock(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
+      const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}">로그인</button>`;
+      const toMain = i === 0 ? "" : `<button data-main="${esc(a.name)}" title="이 계정을 먼저 쓰도록 메인으로 지정">메인으로</button>`;
+      return `<div class="acard ${i === 0 ? "ismain" : ""}">
+        <div class="ah">${i === 0 ? '<span class="lab">메인</span>' : ""}<span class="id" title="${esc(a.id)}">${esc(a.id)}</span>${a.plan ? `<span class="plan">${esc(a.plan)}</span>` : ""}</div>
+        <div class="as">${st}<span class="acts">${login}${toMain}</span></div>
+        ${usageHtml(a.name)}</div>`;
+    })
+    .join("");
+}
+
+// ---- 채팅 한 줄(메시지)을 html 한 덩어리로. 덩어리마다 요소 하나라서 바뀐 것만 갈아 끼울 수 있다 ----
+const str = (v: unknown) => (typeof v === "string" ? v : "");
+
+function msgHtml(m: Message): string {
+  const imgs = m.images?.length ? `<div class="imgs">${m.images.map((id) => `<img data-img="${esc(id)}" alt="첨부 이미지" tabindex="0">`).join("")}</div>` : "";
+  switch (m.role) {
+    case "user":
+      return `<div class="m user">${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
+    case "assistant":
+      return `<div class="m assistant">${marked.parse(m.text)}</div>`;
+    case "tool":
+      return toolHtml(m);
+    case "thinking":
+      return `<details class="m thinking"><summary>생각 (${m.text.length}자)</summary><div class="tx">${esc(m.text)}</div></details>`;
+    case "notice":
+      return `<div class="m notice ${m.level ?? "notice"}">${esc(m.text)}</div>`;
+    case "turn":
+      return turnHtml(m);
+    case "artifact":
+      return artifactHtml(m);
+    default:
+      return `<div class="m ${m.role}" title="${esc(m.text)}">${esc(m.text)}</div>`;
+  }
+}
+
+// 지운 줄은 빨강 -, 추가한 줄은 초록 +. 앞뒤로 같은 줄은 한 줄씩만 맥락으로 둔다(줄 단위 비교, 라이브러리 없음).
+function diffHtml(a: string, b: string) {
+  const x = a.split("\n"), y = b.split("\n");
+  let s = 0;
+  while (s < x.length && s < y.length && x[s] === y[s]) s++;
+  let e = 0;
+  while (e < x.length - s && e < y.length - s && x[x.length - 1 - e] === y[y.length - 1 - e]) e++;
+  const row = (c: string, l: string) => `<div class="${c}">${esc(l)}</div>`;
+  const del = a === "" ? [] : x.slice(s, x.length - e);
+  return `<div class="diff">${x.slice(Math.max(0, s - 1), s).map((l) => row("ctx", l)).join("")}${del.map((l) => row("del", l)).join("")}${y.slice(s, y.length - e).map((l) => row("add", l)).join("")}${x.slice(x.length - e, x.length - e + 1).map((l) => row("ctx", l)).join("")}</div>`;
+}
+
+// 도구별로 한 줄 요약(arg)과 펼쳤을 때 본문(body). 모르는 도구는 첫 글자 값 + 입력 JSON.
+function toolParts(t: ToolInfo): { arg: string; body: string } {
+  const i = t.input;
+  switch (t.name) {
+    case "Edit":
+      return { arg: str(i.file_path), body: diffHtml(str(i.old_string), str(i.new_string)) };
+    case "MultiEdit": {
+      const edits = Array.isArray(i.edits) ? (i.edits as { old_string?: string; new_string?: string }[]) : [];
+      return { arg: str(i.file_path), body: edits.map((e) => diffHtml(str(e.old_string), str(e.new_string))).join("") };
+    }
+    case "Write": {
+      const lines = str(i.content).split("\n");
+      return { arg: str(i.file_path), body: `<pre>${esc(lines.slice(0, 40).join("\n"))}${lines.length > 40 ? `\n… (${lines.length - 40}줄 더)` : ""}</pre>` };
+    }
+    case "Bash":
+      return { arg: str(i.command).split("\n")[0], body: `<pre>$ ${esc(str(i.command))}</pre>` };
+    case "Read": case "NotebookEdit":
+      return { arg: str(i.file_path) || str(i.notebook_path), body: "" };
+    case "Glob": case "Grep":
+      return { arg: str(i.pattern) + (i.path ? `  in ${str(i.path)}` : ""), body: "" };
+    case "WebFetch":
+      return { arg: str(i.url), body: "" };
+    case "WebSearch":
+      return { arg: str(i.query), body: "" };
+    default: {
+      const first = Object.values(i).find((v) => typeof v === "string") as string | undefined;
+      return { arg: (first ?? "").split("\n")[0], body: Object.keys(i).length ? `<pre>${esc(JSON.stringify(i, null, 2))}</pre>` : "" };
+    }
+  }
+}
+
+const toolLabel = (n: string) => (n.startsWith("mcp__") ? n.slice(5).replace("__", " · ") : n);
+
+function toolHtml(m: Message): string {
+  const t = m.tool;
+  if (!t) return `<div class="m tool" title="${esc(m.text)}">${esc(m.text)}</div>`; // 옛 채팅: 한 줄 로그
+  const r = t.result;
+  const state = !r ? "run" : r.isError ? "err" : "ok";
+  const { arg, body } = toolParts(t);
+  // 고친 파일(Edit/Write)은 성공 메시지가 잡음이라 접어 두고, 실패는 항상 보인다.
+  const quiet = !r?.isError && ["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(t.name);
+  const resImgs = r?.images?.length ? `<div class="imgs">${r.images.map((id) => `<img data-img="${esc(id)}" alt="도구가 만든 이미지" tabindex="0">`).join("")}</div>` : "";
+  const res = r && !quiet && (r.text || resImgs) ? `${r.text ? `<pre class="${r.isError ? "bad" : ""}">${esc(r.text)}</pre>` : ""}${resImgs}` : "";
+  const icon = { run: ["…", "실행 중"], ok: ["✓", "성공"], err: ["✕", "실패"] }[state];
+  return `<details class="m card ${state}" ${r?.isError ? "open" : ""}><summary><span class="st" role="img" aria-label="${icon[1]}">${icon[0]}</span><span class="tn">${esc(toolLabel(t.name))}</span><span class="arg" title="${esc(arg)}">${esc(arg)}</span></summary><div class="body">${body}${res}</div></details>`;
+}
+
+const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
+// 차례가 끝날 때마다 소요 시간·토큰·비용·어느 계정이 답했는지 한 줄.
+function turnHtml(m: Message): string {
+  const t = m.turn;
+  if (!t) return `<div class="m turn">${esc(m.text)}</div>`;
+  const acc = S.accounts.find((x) => x.name === m.account);
+  const hue = [...(m.account ?? "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return `<div class="m turn"><span>${t.ms >= 10000 ? Math.round(t.ms / 1000) : (t.ms / 1000).toFixed(1)}초</span><span>입력 ${tok(t.inTokens)} · 출력 ${tok(t.outTokens)}</span>${t.costUsd !== null ? `<span title="구독 계정은 API 요금으로 환산한 값이에요">≈$${t.costUsd.toFixed(2)}</span>` : ""}${m.account ? `<span class="acc"><i style="--c:hsl(${hue} 60% 55%)"></i>${esc(acc?.id ?? m.account)}</span>` : ""}</div>`;
+}
+
+// 앱이 복사해 둔 아티팩트는 hub-artifact:// 로 읽는다. 버전이 바뀌면 주소가 달라져서 다시 불러온다.
+const artSrc = (a: { slug: string; version: string }) => `hub-artifact://a/${encodeURIComponent(a.slug)}/index.html?v=${encodeURIComponent(a.version)}`;
+
+function artifactHtml(m: Message): string {
+  const a = m.artifact;
+  if (!a) return `<div class="m system">${esc(m.text)}</div>`;
+  const title = a.title || "아티팩트";
+  const acts = `<span class="act">${a.preview ? `<button type="button" data-art="zoom" data-slug="${esc(a.slug)}" data-v="${esc(a.version)}" data-title="${esc(title)}">크게 보기</button>` : ""}<a href="${esc(a.url)}" target="_blank" rel="noreferrer">claude.ai 에서 열기</a><button type="button" data-art="win" data-url="${esc(a.url)}" title="앱 안의 별도 창에서 claude.ai 로 열기 (처음엔 로그인 필요)">앱 안 창</button></span>`;
+  const frame = a.preview
+    ? `<iframe sandbox="allow-scripts allow-forms allow-popups" title="${esc(title)}" src="${artSrc(a)}"></iframe>`
+    : `<p class="nopv">이 앱에는 이 아티팩트의 복사본이 없어서 여기서 미리 볼 수 없어요. 위 버튼으로 열어 보세요.</p>`;
+  return `<div class="m art"><div class="ah"><b title="${esc(title)}">${esc(title)}</b>${acts}</div>${frame}</div>`;
+}
+
+// 저장된 이미지는 id 만 들고 있다. 필요할 때 메인에서 data URL 로 받아 채운다.
+const imgCache = new Map<string, string>();
+function loadImages(root: ParentNode) {
+  root.querySelectorAll<HTMLImageElement>("img[data-img]:not([src])").forEach((img) => {
+    const id = img.dataset.img!;
+    const hit = imgCache.get(id);
+    if (hit) return void (img.src = hit);
+    hub.call("image", id).then((url) => {
+      if (!url) return;
+      imgCache.set(id, url);
+      document.querySelectorAll<HTMLImageElement>("img[data-img]").forEach((i) => i.dataset.img === id && (i.src = url));
+    });
+  });
+}
+
+// 줄마다 html 이 같으면 건드리지 않는다. 그래서 새 메시지가 와도 앞의 아티팩트 미리보기(iframe)·펼친 카드·입력 중인 질문이 그대로 남는다.
+function patch(box: HTMLElement, items: string[]) {
+  items.forEach((html, i) => {
+    const old = box.children[i] as HTMLElement | undefined;
+    if (old?.dataset.h === html) return;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = html;
+    const node = tpl.content.firstElementChild as HTMLElement;
+    node.dataset.h = html;
+    if (old instanceof HTMLDetailsElement && node instanceof HTMLDetailsElement && old.open) node.open = true; // 펼쳐 둔 카드는 유지
+    old ? old.replaceWith(node) : box.append(node);
+  });
+  while (box.children.length > items.length) box.lastElementChild!.remove();
+}
+
+function renderMsgs() {
+  const c = curChat();
+  if (!c) return;
+  const box = $("msgs");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const asks = [...S.asks.values()].filter((a) => a.chatId === S.cur).map((a) => (a.toolName === "AskUserQuestion" ? questionHtml(a) : toolAskHtml(a)));
+  patch(box, [...c.messages.map(msgHtml), ...asks]);
+  loadImages(box);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// Claude 의 할 일 목록: 채팅 위에 고정. 완료 ✓ · 진행 중 ▸ · 대기 ○.
+function renderTodos() {
+  const todos = curChat()?.todos ?? [];
+  const box = $("todos");
+  box.hidden = !todos.length;
+  if (!todos.length) return;
+  const open = box.querySelector("details")?.open ?? true;
+  const done = todos.filter((t) => t.status === "completed").length;
+  const li = (t: (typeof todos)[number]) => {
+    const [cls, mark, word] = t.status === "completed" ? ["done", "✓", "완료"] : t.status === "in_progress" ? ["doing", "▸", "진행 중"] : ["", "○", "대기"];
+    return `<li class="${cls}"><span aria-hidden="true">${mark}</span><span>${esc(t.status === "in_progress" && t.activeForm ? t.activeForm : t.content)}</span><span class="sr">(${word})</span></li>`;
+  };
+  box.innerHTML = `<details ${open ? "open" : ""}><summary>할 일 ${done}/${todos.length}</summary><ul>${todos.map(li).join("")}</ul></details>`;
+}
+
+// 메시지 안의 버튼·그림 클릭: 코드 복사, 이미지 확대, 아티팩트(크게 보기·앱 안 창). 처리했으면 true.
+function richClick(t: HTMLElement): boolean {
+  const copy = t.closest<HTMLElement>("[data-copy]");
+  if (copy) {
+    navigator.clipboard.writeText(copy.parentElement?.querySelector("code")?.textContent ?? "").then(() => {
+      copy.textContent = "복사됨";
+      setTimeout(() => (copy.textContent = "복사"), 1200);
+    });
+    return true;
+  }
+  const img = t.closest<HTMLImageElement>("img[data-img]");
+  if (img?.src) {
+    $("lightbox").querySelector("img")!.src = img.src;
+    $("lightbox").showModal();
+    return true;
+  }
+  const art = t.closest<HTMLElement>("[data-art]");
+  if (art?.dataset.art === "zoom") {
+    $("zoomTitle").textContent = art.dataset.title ?? "";
+    $("zoomFrame").src = artSrc({ slug: art.dataset.slug!, version: art.dataset.v ?? "" });
+    $("zoom").showModal();
+    return true;
+  }
+  if (art?.dataset.art === "win" && art.dataset.url) {
+    hub.call("openAppWindow", art.dataset.url);
+    return true;
+  }
+  return false;
+}
+$("lightbox").onclick = () => $("lightbox").close();
+$("zoomClose").onclick = () => $("zoom").close();
+$("zoom").onclose = () => ($("zoomFrame").src = "about:blank"); // 닫으면 안의 스크립트도 멈춘다
+
+// 질문마다 고른 것(S.picks) → {질문: 답}. 하나라도 비었으면 null.
+function qAnswers(a: Ask) {
+  const out: Record<string, string> = {};
+  for (const [qi, q] of questionsOf(a).entries()) {
+    const p = S.picks[a.id]?.[qi];
+    const parts = [...(p?.sel ?? []), ...(p?.otherOn && p.other.trim() ? [p.other.trim()] : [])];
+    if (!parts.length) return null;
+    out[q.question] = parts.join(", ");
+  }
+  return out;
+}
+
+// Claude 가 묻는 선택형 질문 카드: 보기 + 직접 입력(기타).
+function questionHtml(a: Ask) {
+  const qs = questionsOf(a)
+    .map((q, qi) => {
+      const p = S.picks[a.id]?.[qi];
+      const type = q.multiSelect ? "checkbox" : "radio";
+      const name = `q${a.id}-${qi}`;
+      const opts = q.options
+        .map(
+          (o) => `<label class="opt"><input type="${type}" name="${name}" data-opt value="${esc(o.label)}" ${p?.sel.includes(o.label) ? "checked" : ""}>
+            <span><b>${esc(o.label)}</b>${o.description ? `<small>${esc(o.description)}</small>` : ""}</span></label>`,
+        )
+        .join("");
+      return `<fieldset data-qid="${a.id}" data-qi="${qi}"><legend><span class="chip">${esc(q.header)}</span> ${esc(q.question)}</legend>${opts}
+        <label class="opt other"><input type="${type}" name="${name}" data-otheron ${p?.otherOn ? "checked" : ""}>
+          <b>기타</b><input type="text" data-other aria-label="직접 입력" placeholder="직접 입력" value="${esc(p?.other ?? "")}"></label></fieldset>`;
+    })
+    .join("");
+  const ready = !!qAnswers(a);
+  return `<div class="ask q" role="group" aria-label="질문">${qs}
+    <div class="row"><button data-qsubmit="${a.id}" ${ready ? "" : "disabled"}>답변 보내기</button><button data-qskip="${a.id}">건너뛰기</button><span class="hint" data-qhint ${ready ? "hidden" : ""}>모든 질문에 답하면 보낼 수 있어요</span></div></div>`;
+}
+
+function toolAskHtml(a: Ask) {
+  return `<div class="ask" role="group" aria-label="도구 승인"><b>${esc(a.toolName)}</b> 실행을 허용할까요?
+        <pre>${esc(JSON.stringify(a.input, null, 2))}</pre>
+        <div class="row"><button data-ask="${a.id}" data-allow="1">허용</button><button data-ask="${a.id}" data-allow="1" data-always="1">항상 허용</button><button data-ask="${a.id}">거부</button></div></div>`;
+}
+
+// 지금 이 채팅이 어느 계정에서 도는지 + 폴더.
+function renderMeta() {
+  const c = curChat();
+  if (!c) return;
+  renderTodos();
+  $("meta").textContent = c.cwd;
+  $("meta").title = c.cwd;
+  if (document.activeElement !== $("title")) $("title").value = c.title || c.name;
+  // 계정: "자동"(우선순위대로, 한도에 걸리면 다음 계정)이거나 한 계정으로 고정. 고정한 계정이 한도에 걸리면 자동으로 옮겨 간다.
+  const now = S.accounts.find((a) => a.name === c.account);
+  $("acct").innerHTML =
+    `<option value="">자동 · 지금 ${esc(now?.id ?? c.account)}</option>` +
+    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? " (한도)" : ""}</option>`).join("");
+  $("acct").value = c.pin ?? "";
+}
+
+function renderComposer() {
+  const busy = !!S.cur && S.busy.has(S.cur);
+  $("stop").hidden = !busy;
+}
+
+// 창으로 돌아오면 보고 있던 채팅은 읽은 것으로.
+window.onfocus = () => {
+  if (S.cur && S.unread.delete(S.cur)) renderList();
+};
+
+function select(id: string | null) {
+  if (id !== S.cur && S.attach.length) {
+    S.attach = []; // 다른 채팅으로 첨부가 딸려 가지 않게
+    renderAttach();
+  }
+  closeSlash();
+  S.cur = id;
+  if (id) S.unread.delete(id);
+  const c = curChat();
+  $("empty").hidden = !!c;
+  for (const el of ["msgs", "composer"]) $(el).hidden = !c;
+  document.querySelector("header")!.hidden = !c;
+  $("todos").hidden = true; // 이 채팅에 할 일이 있으면 renderMeta 가 다시 보인다
+  renderList();
+  if (!c) return;
+  $("title").value = c.title || c.name;
+  $("model").value = c.model ?? "";
+  $("effort").value = c.effort ?? "";
+  renderMeta();
+  renderMsgs();
+  renderComposer();
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+  $("input").focus();
+}
+
+// 폴더에 새 채팅을 연다. like 채팅이 있으면 그 모델·노력을 물려받는다.
+async function newChat(cwd: string, like?: Chat) {
+  const c = await hub.call("create", { cwd, model: like?.model, effort: like?.effort });
+  S.chats.set(c.id, c);
+  S.collapsed.delete(cwd);
+  select(c.id);
+}
+
+$("new").onclick = async () => {
+  const cwd = await hub.call("pickFolder");
+  if (cwd) newChat(cwd);
+};
+$("newHere").onclick = () => {
+  const c = curChat();
+  if (c) newChat(c.cwd, c);
+};
+
+$("title").onchange = () => S.cur && hub.call("rename", S.cur, $("title").value);
+$("title").onkeydown = (e) => {
+  const c = curChat();
+  if (e.key === "Escape" && c) $("title").value = c.title || c.name; // 되돌리고 나가기
+  if (e.key === "Enter" || e.key === "Escape") $("title").blur();
+};
+$("acct").onchange = () => S.cur && hub.call("setAccount", S.cur, $("acct").value);
+
+$("list").onclick = (e) => {
+  const t = e.target as HTMLElement;
+  const fold = t.closest<HTMLElement>("[data-fold]")?.dataset.fold;
+  if (fold !== undefined) {
+    S.collapsed.has(fold) ? S.collapsed.delete(fold) : S.collapsed.add(fold);
+    localStorage.setItem("collapsed", JSON.stringify([...S.collapsed]));
+    return renderList();
+  }
+  const cwd = t.closest<HTMLElement>("[data-newin]")?.dataset.newin;
+  if (cwd) return newChat(cwd);
+  const id = t.closest<HTMLElement>(".chat")?.dataset.id;
+  if (id) select(id);
+};
+$("list").onkeydown = (e) => {
+  const t = e.target as HTMLElement;
+  if (e.key === "Enter" && t.classList.contains("chat") && t.dataset.id) select(t.dataset.id);
+};
+
+$("refreshUse").onclick = loadUsage;
+$("accList").onclick = (e) => {
+  const t = e.target as HTMLButtonElement;
+  const { main, login } = t.dataset;
+  if (login) {
+    t.disabled = true;
+    t.textContent = "브라우저에서 승인하세요…";
+    hub.call("loginAccount", login).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
+  }
+  if (main) hub.call("setOrder", [main, ...S.accounts.map((a) => a.name).filter((n) => n !== main)]);
+};
+$("addAcc").onclick = () => {
+  togglePop(false);
+  $("addErr").hidden = true;
+  $("addForm").reset();
+  $("addDlg").showModal();
+  $("addName").focus();
+};
+$("addForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const r = await hub.call("addAccount", $("addName").value, $("addDir").value);
+  if (r.error) {
+    $("addErr").textContent = r.error;
+    $("addErr").hidden = false;
+    return;
+  }
+  $("addDlg").close();
+  // 추가한 계정은 바로 로그인까지 이어 준다. 목록에 나타난 뒤 그 계정의 로그인 버튼을 누른 것과 같다.
+  hub.call("loginAccount", $("addName").value.trim()).then((l) => l.ok || alert(`로그인 실패\n${l.output}`));
+};
+$("addCancel").onclick = () => $("addDlg").close();
+
+const MCP_STATUS: Record<string, string> = { connected: "연결됨", "needs-auth": "로그인 필요", failed: "실패", pending: "연결 중", disabled: "꺼짐" };
+
+const needsLogin = (st: string | undefined) => st === "needs-auth" || st === "failed";
+
+// 설정 > MCP: 서버(행) × 계정(열) 연결 상태 표. 상태는 계정마다 병렬로 조회해 오는 대로 채운다.
+async function loadMcp() {
+  const mine: McpState = (S.mcp = { cells: new Map(), loading: true, busy: S.mcp?.busy ?? false });
+  renderMcp();
+  await Promise.all(
+    S.accounts.map(async (a) => {
+      mine.cells.set(
+        a.name,
+        await hub.call("mcpStatus", a.name).then(
+          (l) => new Map(l.map((s): [string, string] => [s.name, s.status])),
+          () => null,
+        ),
+      );
+      if (S.mcp === mine) renderMcp();
+    }),
+  );
+  mine.loading = false;
+  if (S.mcp === mine) renderMcp();
+}
+
+function renderMcp() {
+  if (!S.mcp) return;
+  const { cells, loading, busy } = S.mcp;
+  const servers = [...new Set([...cells.values()].flatMap((m) => [...(m?.keys() ?? [])]))].sort();
+  const todo = servers.filter((s) => S.accounts.some((a) => needsLogin(cells.get(a.name)?.get(s))));
+  $("mcpAll").disabled = busy || !todo.length;
+  const head = `<tr><th scope="col">서버</th>${S.accounts.map((a) => `<th scope="col" title="${esc(a.id)}">${esc(a.id)}</th>`).join("")}<th></th></tr>`;
+  const rows = servers.map((s) => {
+    const tds = S.accounts.map((a) => {
+      const m = cells.get(a.name);
+      if (m === undefined) return '<td class="hint">확인 중…</td>';
+      if (m === null) return '<td class="bad">조회 실패</td>';
+      const st = m.get(s);
+      return st === undefined ? '<td class="hint">—</td>' : `<td class="${st === "connected" ? "ok" : "bad"}">${MCP_STATUS[st] ?? esc(st)}</td>`;
+    });
+    return `<tr><th scope="row">${esc(s)}</th>${tds.join("")}<td>${todo.includes(s) ? `<button data-connect="${esc(s)}" ${busy ? "disabled" : ""}>연결</button>` : ""}</td></tr>`;
+  });
+  $("mcpTable").innerHTML = servers.length || !loading ? `<table>${head}${rows.join("")}</table>` : '<p class="hint">연결 상태 확인 중… (최대 30초)</p>';
+}
+
+// server("*" = 전부)가 로그인 필요한 계정마다 차례로 로그인한다. 브라우저 승인이 계정 수만큼 뜬다. 실패하면 거기서 멈춘다.
+async function connect(server: string) {
+  const mcp = S.mcp;
+  if (!mcp) return;
+  const jobs = S.accounts.flatMap((a) =>
+    [...(mcp.cells.get(a.name) ?? [])].filter(([s, st]) => (server === "*" || s === server) && needsLogin(st)).map(([s]): [AccountStatus, string] => [a, s]),
+  );
+  mcp.busy = true;
+  renderMcp();
+  const out = $("mcpOut");
+  out.hidden = false;
+  out.textContent = "";
+  for (const [a, s] of jobs) {
+    out.textContent += `${a.id} · ${s}: 브라우저에서 승인하세요…\n`;
+    const r = await hub.call("mcpLogin", a.name, s);
+    out.textContent += `${r.ok ? "로그인 완료" : "로그인 실패"}\n${r.ok ? "" : `${r.output}\n`}`;
+    if (!r.ok) break;
+  }
+  mcp.busy = false;
+  loadMcp();
+}
+
+$("openSettings").onclick = () => {
+  togglePop(false);
+  $("mcpOut").hidden = true;
+  $("settings").showModal();
+  loadMcp();
+};
+$("mcpAll").onclick = () => connect("*");
+$("mcpTable").onclick = (e) => {
+  const server = (e.target as HTMLElement).dataset.connect;
+  if (server) connect(server);
+};
+
+const saveOptions = () => S.cur && hub.call("setOptions", S.cur, { model: $("model").value, effort: $("effort").value });
+$("model").onchange = saveOptions;
+$("effort").onchange = saveOptions;
+
+// 선택형 질문 카드: 고른 것을 S.picks 에 담고, 모든 질문에 답이 있어야 보내기가 켜진다.
+const qpick = (e: Event) => {
+  const t = e.target as HTMLElement;
+  const fs = t.closest<HTMLFieldSetElement>("fieldset[data-qid]");
+  if (!fs) return;
+  const other = fs.querySelector<HTMLInputElement>("[data-other]")!;
+  const otherOn = fs.querySelector<HTMLInputElement>("[data-otheron]")!;
+  if (t === other && other.value) otherOn.checked = true; // 라디오면 보기 선택이 풀린다
+  const id = fs.dataset.qid!;
+  (S.picks[id] ??= {})[fs.dataset.qi!] = {
+    sel: [...fs.querySelectorAll<HTMLInputElement>("[data-opt]:checked")].map((i) => i.value),
+    otherOn: otherOn.checked,
+    other: other.value,
+  };
+  const ask = S.asks.get(id);
+  const ready = !!ask && !!qAnswers(ask);
+  const card = fs.closest(".ask")!;
+  card.querySelector<HTMLButtonElement>("[data-qsubmit]")!.disabled = !ready;
+  card.querySelector<HTMLElement>("[data-qhint]")!.hidden = ready;
+};
+$("msgs").onchange = qpick;
+$("msgs").oninput = qpick;
+
+$("msgs").onclick = (e) => {
+  const t = e.target as HTMLElement;
+  if (richClick(t)) return;
+  const { qsubmit, qskip } = t.dataset;
+  if (qsubmit || qskip) {
+    const id = (qsubmit || qskip)!;
+    const ask = S.asks.get(id);
+    const answers = qsubmit && ask ? qAnswers(ask) : null;
+    if (qsubmit && !answers) return;
+    hub.call("answer", id, answers ? { answers } : {}); // {} → 건너뜀(거부)
+    S.asks.delete(id);
+    delete S.picks[id];
+    renderMsgs();
+    renderList();
+    return;
+  }
+  const b = t.closest<HTMLElement>("[data-ask]");
+  if (!b?.dataset.ask) return;
+  hub.call("answer", b.dataset.ask, { allow: !!b.dataset.allow, always: !!b.dataset.always });
+  S.asks.delete(b.dataset.ask);
+  renderMsgs();
+  renderList();
+};
+
+// ---- 입력창: 이미지 첨부(붙여넣기·끌어다 놓기·버튼) ----
+function renderAttach() {
+  const box = $("attach");
+  box.hidden = !S.attach.length;
+  box.innerHTML = S.attach.map((a, i) => `<span class="th"><img src="${a.url}" alt="첨부 ${i + 1}"><button type="button" data-rm="${i}" aria-label="첨부 ${i + 1} 지우기">✕</button></span>`).join("");
+}
+async function addFiles(files: Iterable<File>) {
+  for (const f of files) {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
+    if (S.attach.length >= 5) return void alert("이미지는 한 번에 5장까지 보낼 수 있어요.");
+    if (f.size > 5 * 1024 * 1024) {
+      alert(`${f.name || "이미지"} 가 5MB 를 넘어서 보낼 수 없어요.`);
+      continue;
+    }
+    const url = await new Promise<string>((ok) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result));
+      r.readAsDataURL(f);
+    });
+    S.attach.push({ mediaType: f.type, data: url.slice(url.indexOf(",") + 1), url });
+  }
+  renderAttach();
+}
+$("attachBtn").onclick = () => $("file").click();
+$("file").onchange = () => {
+  addFiles([...($("file").files ?? [])]);
+  $("file").value = "";
+};
+$("attach").onclick = (e) => {
+  const i = (e.target as HTMLElement).dataset.rm;
+  if (i === undefined) return;
+  S.attach.splice(Number(i), 1);
+  renderAttach();
+};
+$("input").onpaste = (e) => {
+  const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+  if (!files.length) return;
+  e.preventDefault();
+  addFiles(files);
+};
+// 창 어디에 놓아도 파일이 열리지 않게(창이 그 파일로 넘어가 버리지 않게) 막고, 이미지는 첨부한다.
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  if (S.cur) addFiles([...(e.dataTransfer?.files ?? [])]);
+});
+
+// ---- "/" 명령 목록: 이름·인자 힌트·설명. ↑↓ 고르기, Tab/Enter 채우기, Esc 닫기 ----
+let slashItems: SlashInfo[] = [];
+let slashSel = 0;
+const slashTyping = (v: string) => /^\/[^\s]*$/.test(v);
+function closeSlash() {
+  slashItems = [];
+  $("slash").hidden = true;
+  $("input").removeAttribute("aria-activedescendant");
+}
+function renderSlash() {
+  const box = $("slash");
+  box.hidden = !slashItems.length;
+  box.innerHTML = slashItems
+    .map((c, i) => `<div class="it" role="option" id="sl${i}" data-i="${i}" aria-selected="${i === slashSel}"><span class="nm">/${esc(c.name)}${c.argumentHint ? ` <small>${esc(c.argumentHint)}</small>` : ""}</span><span class="ds">${esc(c.description)}</span></div>`)
+    .join("");
+  if (slashItems.length) $("input").setAttribute("aria-activedescendant", `sl${slashSel}`);
+  box.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
+}
+async function updateSlash() {
+  const chatId = S.cur;
+  if (!chatId || !slashTyping($("input").value)) return closeSlash();
+  let list = S.cmds.get(chatId);
+  if (!list) {
+    $("slash").hidden = false;
+    $("slash").innerHTML = '<p class="hint pad">명령 목록을 불러오는 중…</p>';
+    list = await hub.call("commands", chatId).catch(() => []);
+    if (list.length) S.cmds.set(chatId, list);
+    if (S.cur !== chatId || !slashTyping($("input").value)) return closeSlash();
+  }
+  const q = $("input").value.slice(1).toLowerCase();
+  const starts = (c: SlashInfo) => Number(c.name.toLowerCase().startsWith(q));
+  slashItems = list.filter((c) => c.name.toLowerCase().includes(q)).sort((a, b) => starts(b) - starts(a)).slice(0, 8);
+  slashSel = Math.min(slashSel, Math.max(0, slashItems.length - 1));
+  renderSlash();
+}
+function pickSlash(i: number) {
+  const c = slashItems[i];
+  if (!c) return;
+  $("input").value = `/${c.name} `;
+  closeSlash();
+  $("input").focus();
+}
+$("slash").onmousedown = (e) => {
+  e.preventDefault(); // 입력창의 포커스를 뺏지 않는다
+  const it = (e.target as HTMLElement).closest<HTMLElement>(".it");
+  if (it) pickSlash(Number(it.dataset.i));
+};
+
+$("composer").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("input").value.trim();
+  if ((!text && !S.attach.length) || !S.cur) return;
+  hub.call("send", S.cur, text || "(이미지)", S.attach.map(({ mediaType, data }) => ({ mediaType, data })));
+  S.attach = [];
+  renderAttach();
+  closeSlash();
+  $("input").value = "";
+  $("input").style.height = "";
+};
+$("input").onkeydown = (e) => {
+  if (slashItems.length && !$("slash").hidden) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      slashSel = (slashSel + (e.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length;
+      return renderSlash();
+    }
+    if (e.key === "Escape") return closeSlash();
+    // 이미 명령 이름을 다 쳤으면 Enter 는 보내기, 아니면 채우기
+    if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.isComposing && $("input").value.trim() !== `/${slashItems[slashSel].name}`)) {
+      e.preventDefault();
+      return pickSlash(slashSel);
+    }
+  }
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("composer").requestSubmit();
+  }
+};
+$("input").oninput = () => {
+  $("input").style.height = "";
+  $("input").style.height = `${$("input").scrollHeight + $("input").offsetHeight - $("input").clientHeight}px`; // 테두리만큼 더해야 한 줄일 때 스크롤이 안 생긴다
+  slashSel = 0;
+  updateSlash();
+};
+$("stop").onclick = () => S.cur && hub.call("stop", S.cur);
+$("del").onclick = () => {
+  const c = curChat();
+  if (c && confirm(`"${c.name}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
+};
+
+init();

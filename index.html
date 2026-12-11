@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- 답변 마크다운에 섞인 스크립트가 돌지 않게: 이 창의 스크립트는 파일에서만 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src hub-artifact:">
 <title>Claude Hub</title>
 <script src="theme.js"></script>
 <style>
@@ -12,6 +12,8 @@
     --bg: #1b1b1a; --panel: #232322; --line: #34332f; --text: #ecebe6; --dim: #9a988f;
     --accent: #d97757; --user: #2f2e2a; --ok: #7fb069; --warn: #e0a458;
     --hover: #2c2b28; --sel: #34332f; --code: #121211; --chip: #34332f; --on-accent: #1b1b1a; --on-warn: #1b1b1a; --backdrop: rgb(0 0 0 / .5);
+    --add-bg: #1f3a26; --add-fg: #9fd9ad; --del-bg: #43211f; --del-fg: #f2a59d;
+    --hl-kw: #e08f6e; --hl-str: #a5c26b; --hl-num: #d9b36c; --hl-com: #8f8c82; --hl-fn: #7fb5d6; --hl-ty: #b79ad9;
     color-scheme: dark;
     font: 16px/1.6 "Segoe UI", "Malgun Gothic", sans-serif;
   }
@@ -19,17 +21,23 @@
     --bg: #16171a; --panel: #1b1c20; --line: #2d2f35; --text: #eceef2; --dim: #9aa0ab;
     --accent: #ee8b5f; --user: #272a31; --ok: #6fcf97; --warn: #f2b45a;
     --hover: #252830; --sel: #252830; --code: #101114; --chip: #2d3038; --on-accent: #1a1209; --on-warn: #1a1209;
+    --add-bg: #1c3a2c; --add-fg: #9be0b8; --del-bg: #402530; --del-fg: #f5a3b0;
+    --hl-kw: #c792ea; --hl-str: #a5d6a7; --hl-num: #f2c26b; --hl-com: #8690a3; --hl-fn: #82aaff; --hl-ty: #7fd1d6;
   }
   :root[data-theme="paper"] {
     --bg: #fbfaf7; --panel: #f3f1ea; --line: #dcd8cc; --text: #1f1e1b; --dim: #66635b;
     --accent: #c4502a; --user: #ebe7dc; --ok: #3b7d3a; --warn: #a15f08;
     --hover: #ebe8de; --sel: #ffffff; --code: #efece3; --chip: #e4e0d3; --on-accent: #ffffff; --on-warn: #ffffff; --backdrop: rgb(40 30 20 / .35);
+    --add-bg: #dcefd6; --add-fg: #1e5a2a; --del-bg: #f6dad6; --del-fg: #8a2a22;
+    --hl-kw: #b3441f; --hl-str: #3f7a1a; --hl-num: #8f5a00; --hl-com: #76716a; --hl-fn: #1f5f99; --hl-ty: #6b3fa0;
     color-scheme: light;
   }
   :root[data-theme="contrast"] {
     --bg: #0c0d0f; --panel: #101114; --line: #2a2d34; --text: #f4f5f7; --dim: #8b909b;
     --accent: #6ea8fe; --user: #1a1d24; --ok: #4ade80; --warn: #fbbf24;
     --hover: #171a21; --sel: #171a21; --code: #08090b; --chip: #222630; --on-accent: #06101f; --on-warn: #1a1205;
+    --add-bg: #0d3a1a; --add-fg: #86efac; --del-bg: #4a1111; --del-fg: #ffa8a0;
+    --hl-kw: #ff9e64; --hl-str: #9ece6a; --hl-num: #ffd166; --hl-com: #a0a9ba; --hl-fn: #7dcfff; --hl-ty: #d4a8ff;
   }
   * { box-sizing: border-box; }
   body { margin: 0; height: 100vh; display: grid; grid-template-columns: 340px 1fr; background: var(--bg); color: var(--text); }
@@ -40,13 +48,23 @@
   #new { margin: 14px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   #new:hover { filter: brightness(1.08); }
   #list { flex: 1; overflow-y: auto; padding: 0 8px; }
+  /* 채팅 목록: 폴더(프로젝트) 단위 묶음 > 채팅(제목 + 마지막 메시지 한 줄) */
+  .grp { margin-bottom: 6px; }
+  .gh { display: flex; align-items: center; gap: 4px; padding: 2px 4px; color: var(--dim); }
+  .gh .gt { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; text-align: left; border-color: transparent; padding: 4px 6px; font-size: 14px; font-weight: 700; color: var(--dim); }
+  .gh .gt .fn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gh .gt .caret { flex: none; width: 1em; transition: transform .1s; }
+  .gh .gt[aria-expanded="false"] .caret { transform: rotate(-90deg); }
+  .gh .gc { font-size: 12px; background: var(--chip); border-radius: 999px; padding: 0 8px; }
+  .gh .gplus { padding: 0 9px; font-size: 16px; line-height: 1.4; color: var(--dim); border-color: transparent; }
+  .grp .chat { margin-left: 10px; }
   .chat { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 0 6px; }
   .chat:hover { background: var(--hover); }
   .chat.on { background: var(--sel); }
   .chat .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat.unread .name { color: var(--accent); }
   .chat .new { font-size: 12px; }
-  .chat .cwd { grid-column: 1 / -1; color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat .sub { grid-column: 1 / -1; color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
@@ -74,24 +92,30 @@
   .stt.limited { color: var(--warn); font-weight: 600; }
   .acts { display: flex; gap: 6px; }
   .acts button { padding: 2px 10px; font-size: 13px; }
-  .uws { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .uws { display: flex; flex-direction: column; gap: 12px; }
   .uw .uh { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--dim); }
   .uw .uh b { font-size: 18px; font-weight: 700; color: var(--text); }
   .uw .uh b.hot { color: var(--warn); }
   .uw .bar { display: block; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0; }
   .uw .bar i { display: block; height: 100%; background: var(--ok); }
   .uw .bar i.hot { background: var(--warn); }
-  .uw .rs { font-size: 13px; color: var(--dim); }
+  .uw .rs { margin-left: 10px; font-size: 13px; color: var(--dim); }
   .uhint { margin: 0; color: var(--dim); font-size: 14px; }
   dialog label { display: block; margin: 8px 0; font-size: 14px; color: var(--dim); }
   dialog input { display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
   dialog .err { color: var(--warn); }
   select { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
-  header { align-items: center; }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  header { padding: 12px 24px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; align-items: baseline; }
-  header h1 { font-size: 18px; margin: 0; }
-  header .meta { color: var(--dim); font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 머리글 2단: 위 = 제목(고쳐 쓸 수 있음) + 새 채팅·삭제, 아래 = 폴더 + 계정·모델·노력 */
+  header { padding: 10px 24px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+  header .hrow { display: flex; gap: 10px; align-items: center; min-width: 0; }
+  header #title { flex: 1; min-width: 0; font: inherit; font-size: 18px; font-weight: 700; color: var(--text); background: none; border: 1px solid transparent; border-radius: 8px; padding: 2px 8px; margin-left: -8px; text-overflow: ellipsis; }
+  header #title:hover { border-color: var(--line); }
+  header #title:focus-visible { outline: 2px solid var(--accent); }
+  /* 경로는 끝(폴더 이름)이 중요해서 길면 앞을 줄인다 */
+  header .meta { color: var(--dim); font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; direction: rtl; text-align: left; }
+  header select { max-width: 220px; }
+  #newHere { white-space: nowrap; }
   #msgs { flex: 1; overflow-y: auto; padding: 20px 24px; }
   .m { max-width: 860px; margin: 0 auto 14px; }
   .m.user { display: flex; flex-direction: column; align-items: flex-end; }
@@ -136,6 +160,77 @@
   #mcpTable td.bad { color: var(--warn); }
   #mcpTable td.hint, #mcpTable td .hint { margin: 0; }
   #mcpOut { white-space: pre-wrap; font: 14px/1.4 Consolas, monospace; color: var(--dim); max-height: 140px; overflow: auto; margin: 8px 0 0; }
+  /* ---- 풍부한 채팅: 도구 카드 · diff · 생각 · 알림 · 차례 요약 · 아티팩트 · 이미지 · 코드 ---- */
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .m.card { border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; background: var(--panel); font-size: 15px; }
+  .m.card.ok { border-left-color: var(--ok); } .m.card.err { border-left-color: var(--warn); } .m.card.run { border-left-color: var(--dim); }
+  .m.card > summary { cursor: pointer; padding: 6px 12px; display: flex; gap: 8px; align-items: baseline; min-width: 0; list-style: none; }
+  .m.card > summary::-webkit-details-marker { display: none; }
+  .m.card > summary::before { content: "▸"; color: var(--dim); flex: none; transition: transform .1s; }
+  .m.card[open] > summary::before { transform: rotate(90deg); }
+  .m.card .tn { font-weight: 700; flex: none; }
+  .m.card .arg { color: var(--dim); font: 14px Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .m.card .st { flex: none; font-weight: 700; }
+  .m.card.ok .st { color: var(--ok); } .m.card.err .st { color: var(--warn); } .m.card.run .st { color: var(--dim); }
+  .m.card .body { padding: 0 12px 10px; }
+  .m.card pre { margin: 6px 0 0; padding: 8px 10px; background: var(--code); border-radius: 6px; font: 14px/1.45 Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
+  .m.card pre.bad { color: var(--warn); }
+  .diff { font: 14px/1.45 Consolas, monospace; background: var(--code); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 360px; }
+  .diff div { padding: 0 10px; white-space: pre-wrap; word-break: break-word; }
+  .diff .add { background: var(--add-bg); color: var(--add-fg); } .diff .del { background: var(--del-bg); color: var(--del-fg); } .diff .ctx { color: var(--dim); }
+  .diff .add::before { content: "+ "; } .diff .del::before { content: "- "; } .diff .ctx::before { content: "  "; }
+  .m.thinking { color: var(--dim); font-size: 15px; }
+  .m.thinking > summary { cursor: pointer; }
+  .m.thinking .tx { white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 10px; margin-top: 4px; }
+  .m.notice { font-size: 14px; color: var(--dim); text-align: center; white-space: pre-wrap; }
+  .m.notice.warning { color: var(--warn); } .m.notice.suggestion { color: var(--accent); }
+  .m.turn { font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; margin-top: -6px; }
+  .m.turn .acc { display: inline-flex; gap: 5px; align-items: center; }
+  .m.turn .acc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  #todos { padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #todos details { max-width: 860px; margin: 0 auto; }
+  #todos summary { cursor: pointer; font-size: 14px; color: var(--dim); }
+  #todos ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  #todos li { display: flex; gap: 8px; font-size: 15px; padding: 1px 0; }
+  #todos li.done { color: var(--dim); text-decoration: line-through; } #todos li.doing { font-weight: 600; color: var(--accent); }
+  .m.art { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--panel); }
+  .m.art .ah { display: flex; gap: 8px; align-items: center; padding: 6px 10px; flex-wrap: wrap; }
+  .m.art .ah b { flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m.art .ah button, .m.art .ah a { font-size: 13px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; background: none; cursor: pointer; }
+  .m.art .ah button:hover, .m.art .ah a:hover { background: var(--hover); }
+  .m.art iframe { width: 100%; height: 420px; border: 0; border-top: 1px solid var(--line); background: #fff; display: block; }
+  .m.art .nopv { padding: 8px 12px; margin: 0; color: var(--dim); font-size: 14px; }
+  #zoom { width: 96vw; height: 92vh; max-width: none; padding: 0; overflow: hidden; }
+  #zoom .zh { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  #zoom .zh b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #zoom iframe { width: 100%; height: calc(100% - 47px); border: 0; background: #fff; display: block; }
+  #lightbox { width: auto; max-width: 96vw; padding: 8px; }
+  #lightbox img { max-width: 92vw; max-height: 88vh; display: block; }
+  .imgs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+  .m.user .imgs { justify-content: flex-end; }
+  .imgs img { max-width: 220px; max-height: 160px; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; background: var(--code); }
+  .code { position: relative; }
+  .code .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 1px 8px; background: var(--panel); opacity: 0; }
+  .code:hover .copy, .code .copy:focus-visible { opacity: 1; }
+  .hljs-keyword, .hljs-doctag, .hljs-selector-tag, .hljs-meta .hljs-keyword { color: var(--hl-kw); }
+  .hljs-string, .hljs-regexp, .hljs-addition { color: var(--hl-str); }
+  .hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--hl-num); }
+  .hljs-comment, .hljs-quote, .hljs-deletion { color: var(--hl-com); font-style: italic; }
+  .hljs-title, .hljs-section, .hljs-function .hljs-title { color: var(--hl-fn); }
+  .hljs-type, .hljs-built_in, .hljs-attr, .hljs-attribute, .hljs-selector-class, .hljs-selector-id, .hljs-class .hljs-title { color: var(--hl-ty); }
+  #composer { position: relative; flex-wrap: wrap; }
+  #attach { flex-basis: 100%; display: flex; gap: 10px; flex-wrap: wrap; }
+  #attach .th { position: relative; }
+  #attach img { height: 64px; border-radius: 6px; border: 1px solid var(--line); display: block; }
+  #attach button { position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 12px; line-height: 1; background: var(--panel); }
+  #attachBtn { padding: 6px 10px; }
+  #slash { position: absolute; left: 24px; right: 24px; bottom: calc(100% - 6px); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; max-height: 290px; overflow: auto; z-index: 5; box-shadow: 0 6px 24px rgb(0 0 0 / .3); }
+  #slash .it { display: flex; gap: 12px; padding: 6px 12px; cursor: pointer; align-items: baseline; }
+  #slash .it[aria-selected="true"], #slash .it:hover { background: var(--hover); }
+  #slash .nm { font: 14px Consolas, monospace; color: var(--accent); flex: none; }
+  #slash .nm small { color: var(--dim); }
+  #slash .ds { color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #slash .pad { padding: 8px 12px; margin: 0; }
 </style>
 </head>
 <body>
@@ -153,11 +248,19 @@
   </aside>
   <main>
     <div id="empty">왼쪽에서 채팅을 고르거나 새로 만드세요.</div>
-    <header hidden><h1 id="title"></h1><span class="meta" id="meta"></span>
-      <select id="model" aria-label="모델"></select><select id="effort" aria-label="노력"></select><button id="del">삭제</button></header>
+    <header hidden>
+      <div class="hrow"><input id="title" aria-label="채팅 제목 (고쳐 쓸 수 있음)" maxlength="80" spellcheck="false"><button id="newHere" title="이 폴더에서 새 채팅 시작">+ 새 채팅</button><button id="del">삭제</button></div>
+      <div class="hrow"><span class="meta" id="meta"></span>
+        <select id="acct" aria-label="이 채팅의 계정" title="이 채팅이 쓸 계정. 자동은 우선순위대로, 한도에 걸리면 다음 계정으로 옮깁니다"></select><select id="model" aria-label="모델"></select><select id="effort" aria-label="노력"></select></div>
+    </header>
+    <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
     <form id="composer" hidden>
-      <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈)" aria-label="메시지"></textarea>
+      <div id="attach" hidden></div>
+      <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
+      <button id="attachBtn" type="button" title="이미지 첨부 (붙여넣기·끌어다 놓기도 돼요)" aria-label="이미지 첨부">🖼</button>
+      <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
       <button id="send">보내기</button>
       <button id="stop" type="button" hidden>중단</button>
     </form>
@@ -173,6 +276,11 @@
     <pre id="mcpOut" hidden></pre>
     <form method="dialog" style="text-align:right;margin-top:12px"><button>닫기</button></form>
   </dialog>
+  <dialog id="lightbox" aria-label="이미지 크게 보기"><img alt="확대한 이미지"></dialog>
+  <dialog id="zoom" aria-labelledby="zoomTitle">
+    <div class="zh"><b id="zoomTitle"></b><button id="zoomClose" type="button">닫기</button></div>
+    <iframe id="zoomFrame" sandbox="allow-scripts allow-forms allow-popups" title="아티팩트 크게 보기"></iframe>
+  </dialog>
   <dialog id="addDlg" aria-labelledby="addTitle">
     <form id="addForm">
       <h2 id="addTitle">계정 추가</h2>
@@ -184,6 +292,7 @@
     </form>
   </dialog>
   <script src="node_modules/marked/lib/marked.umd.js"></script>
+  <script src="node_modules/@highlightjs/cdn-assets/highlight.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

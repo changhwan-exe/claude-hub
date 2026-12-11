@@ -2,10 +2,12 @@
   "name": "claude-hub",
   "version": "1.0.0",
   "description": "",
-  "main": "main.mjs",
+  "main": "main.ts",
   "scripts": {
+    "build": "tsc -p tsconfig.web.json && tsc --ignoreConfig preload.cts --module nodenext --target es2023 --strict --skipLibCheck",
+    "check": "tsc -p tsconfig.json && tsc -p tsconfig.web.json --noEmit",
     "test": "node --test",
-    "start": "electron ."
+    "start": "npm run build && electron ."
   },
   "keywords": [],
   "author": "",
@@ -13,10 +15,13 @@
   "type": "module",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.337",
+    "@highlightjs/cdn-assets": "^11.12.0",
     "marked": "^18.4.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "electron": "^45.6.2"
+    "@types/node": "^24.19.5",
+    "electron": "^45.6.2",
+    "typescript": "^7.0.2"
   }
 }

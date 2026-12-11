@@ -1,0 +1,165 @@
+// 메인 프로세스(hub/main)와 화면(app)이 같이 쓰는 타입. 타입만 있어서 실행 코드는 없다.
+
+// text 는 모든 메시지에 항상 있다(한 줄 요약). 아래 구조 필드는 있으면 화면이 더 풍부하게 그리고, 없으면(옛 채팅) text 만 그린다.
+export type Role = "user" | "assistant" | "tool" | "system" | "thinking" | "notice" | "turn" | "artifact";
+export type NoticeLevel = "info" | "notice" | "suggestion" | "warning";
+
+export interface ToolInfo {
+  id: string;
+  name: string;
+  input: Record<string, unknown>;
+  result?: { text: string; isError: boolean; images?: string[] };
+}
+export interface TurnInfo {
+  ms: number;
+  inTokens: number;
+  outTokens: number;
+  costUsd: number | null; // 구독 계정은 API 환산값. 모르면 null
+}
+export interface ArtifactInfo {
+  slug: string;
+  title: string;
+  url: string; // claude.ai 의 아티팩트 주소
+  version: string;
+  preview: boolean; // 이 앱에 복사본이 있어 앱 안에서 보여 줄 수 있는가
+}
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  activeForm?: string;
+}
+// 화면 → 메인으로 보내는 이미지(base64)
+export interface ImageIn {
+  mediaType: string;
+  data: string;
+}
+
+export interface Message {
+  role: Role;
+  text: string;
+  from?: string | null;
+  images?: string[]; // 저장된 이미지 id (image 채널로 받는다)
+  tool?: ToolInfo;
+  turn?: TurnInfo;
+  level?: NoticeLevel;
+  artifact?: ArtifactInfo;
+  account?: string; // 이 메시지를 쓴(답한) 계정 이름
+}
+
+export interface Chat {
+  id: string;
+  name: string;
+  title: string;
+  pin: string | null; // 고정한 계정 이름. null 이면 우선순위대로 자동
+  cwd: string;
+  account: string;
+  sessionId: string | null;
+  model: string;
+  effort: string;
+  messages: Message[];
+  todos?: TodoItem[]; // Claude 의 최신 할 일 목록
+  lastCost?: number; // 마지막으로 본 누적 비용(차례별 비용 = 차이)
+}
+
+export interface Account {
+  name: string;
+  dir: string;
+  id?: string | null; // 로그인한 계정의 ID(이메일)
+  plan?: string | null;
+  added?: boolean; // 앱에서 추가한 계정
+}
+export interface AccountStatus {
+  name: string;
+  id: string;
+  plan: string | null | undefined;
+  loggedIn: boolean;
+  limitedUntil: number | null;
+}
+
+export interface AskRequest {
+  toolName: string;
+  input: Record<string, unknown>;
+}
+export interface Ask extends AskRequest {
+  id: string;
+  chatId: string;
+}
+// 화면이 권한 질문에 돌려주는 답. answers 는 AskUserQuestion 용(질문 → 고른 답).
+export interface AskReply {
+  allow?: boolean;
+  always?: boolean;
+  answers?: Record<string, string>;
+}
+
+export interface UsageWindow {
+  label: string;
+  pct: number;
+  resetsAt: number | null;
+}
+export type Usage = { name: string; plan?: string; windows: UsageWindow[] } | { name: string; error: string };
+
+export interface McpServerStatus {
+  name: string;
+  status: string;
+  error: string | null;
+}
+export interface CliResult {
+  ok: boolean;
+  output: string;
+}
+
+export interface SlashInfo {
+  name: string;
+  description: string;
+  argumentHint: string;
+}
+
+export interface ModelChoice {
+  id: string;
+  label: string;
+}
+export interface State {
+  chats: Chat[];
+  accounts: AccountStatus[];
+  busy: string[];
+  asks: Ask[];
+  models: ModelChoice[];
+  efforts: string[];
+}
+
+// 화면 → 메인 호출(ipcRenderer.invoke 채널 이름과 인자·결과).
+export interface Api {
+  state: () => State;
+  setOrder: (names: string[]) => void;
+  addAccount: (name: string, dir: string) => { error?: string };
+  loginAccount: (name: string) => CliResult;
+  usage: () => Usage[];
+  mcpStatus: (account: string) => McpServerStatus[];
+  mcpLogin: (account: string, server: string) => CliResult;
+  setAccount: (chatId: string, name: string) => void;
+  rename: (chatId: string, title: string) => void;
+  setOptions: (chatId: string, opts: { model: string; effort: string }) => void;
+  pickFolder: () => string | null;
+  create: (args: { cwd: string; name?: string; model?: string; effort?: string }) => Chat;
+  send: (chatId: string, text: string, images?: ImageIn[]) => void;
+  image: (id: string) => string | null; // data URL
+  commands: (chatId: string) => SlashInfo[];
+  openAppWindow: (url: string) => void;
+  stop: (chatId: string) => void;
+  remove: (chatId: string) => void;
+  answer: (askId: string, reply: AskReply) => void;
+}
+
+// 메인 → 화면 이벤트와 실려 오는 값.
+export interface Events {
+  ask: Ask;
+  busy: { id: string; busy: boolean };
+  chat: Chat;
+  removed: string;
+  accounts: AccountStatus[];
+}
+
+export interface HubBridge {
+  call: <K extends keyof Api>(name: K, ...args: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>>;
+  on: <K extends keyof Events>(event: K, fn: (data: Events[K]) => void) => void;
+}

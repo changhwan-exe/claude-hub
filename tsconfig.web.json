@@ -1,0 +1,14 @@
+{
+  // 화면 쪽(app, theme): <script> 로 읽는 일반 스크립트라 같은 자리에 .js 로 내보낸다(`npm run build`).
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023", "dom"],
+    "types": [],
+    "module": "esnext",
+    "moduleDetection": "legacy",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmitOnError": true
+  },
+  "files": ["globals.d.ts", "app.ts", "theme.ts"]
+}

@@ -1,1 +1,6 @@
 node_modules/
+# npm run build 가 만드는 파일
+app.js
+theme.js
+preload.cjs
+types.js
