@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell, protocol, Tray, Menu, nativ
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg } from "./hub.ts";
+import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg, chatMarkdown } from "./hub.ts";
 import { ArtifactFiles, ImageFiles, mimeOf } from "./store.ts";
 import type { Api, Ask, AskReply, AskRequest, Chat, Events } from "./types.ts";
 
@@ -123,6 +123,15 @@ app.whenReady().then(() => {
   handle("openAppWindow", (url) => openClaudeWeb(url));
   handle("stop", (id) => hub.stop(id));
   handle("remove", (id) => hub.remove(id));
+  handle("exportChat", async (id) => {
+    const c = hub.find(id);
+    if (!c) return null;
+    const name = `${(c.title || c.name).replace(/[\\/:*?"<>|]/g, "_").trim() || "chat"}.md`; // 파일 이름에 못 쓰는 글자는 _
+    const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: path.join(app.getPath("documents"), name), filters: [{ name: "Markdown", extensions: ["md"] }] });
+    if (!filePath) return null;
+    fs.writeFileSync(filePath, chatMarkdown(c));
+    return filePath;
+  });
   handle("answer", (id, answer) => {
     asks.get(id)?.resolve(answer);
     asks.delete(id);

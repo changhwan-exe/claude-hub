@@ -93,6 +93,25 @@ export function copySession(fromDir: string, toDir: string, cwd: string, session
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] });
 
+// 채팅을 사람이 읽을 마크다운으로(내보내기용). 말한 쪽이 바뀔 때만 제목을 달고, 도구 호출은 이름 한 줄로 줄인다. 생각·차례 요약은 뺀다.
+export function chatMarkdown(chat: Chat): string {
+  const out = [`# ${chat.title || chat.name}`, "", `폴더: \`${chat.cwd}\``, ""];
+  let who = "";
+  const say = (speaker: string, body: string) => {
+    if (speaker !== who) out.push(`## ${speaker}`, "");
+    who = speaker;
+    out.push(body, "");
+  };
+  for (const m of chat.messages) {
+    if (m.role === "user") say(m.from ? `${m.from} 채팅` : "나", m.text);
+    else if (m.role === "assistant") say("Claude", m.text);
+    else if (m.role === "tool" && m.tool) say("Claude", `> 도구 \`${m.tool.name}\`${m.tool.result?.isError ? " (실패)" : ""}`);
+    else if (m.role === "artifact" && m.artifact) say("Claude", `> 아티팩트 [${m.artifact.title || m.artifact.url}](${m.artifact.url})`);
+    else if (m.role === "system") out.push(`*${m.text}*`, "");
+  }
+  return out.join("\n");
+}
+
 // 자동 모드의 역할 에이전트. 역할에 필요한 도구만 줘서(MCP·스킬 제외) 맡길 때마다 드는 시작 비용을 줄인다.
 const READ = ["Read", "Glob", "Grep"];
 const REPORT = "끝나면 바꾼 파일, 확인한 것, 남은 문제를 짧게 보고하라.";

@@ -154,6 +154,7 @@ export interface Api {
   openAppWindow: (url: string) => void;
   stop: (chatId: string) => void;
   remove: (chatId: string) => void;
+  exportChat: (chatId: string) => string | null; // 저장한 파일 경로, 취소하면 null
   answer: (askId: string, reply: AskReply) => void;
 }
 

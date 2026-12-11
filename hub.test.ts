@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Hub, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.ts";
+import { Hub, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS, chatMarkdown } from "./hub.ts";
 import type { AskReply, Chat } from "./types.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
@@ -461,4 +461,21 @@ test("edit: changes a found chat and saves, ignores an unknown id", () => {
   assert.equal(hub.edit(c.id, (x) => (x.title = "t")), c);
   assert.equal(c.title, "t");
   assert.equal(hub.edit("없음", () => assert.fail("must not run")), undefined);
+});
+
+test("chatMarkdown: speaker headings only on change, tools as one line, thinking and turn summaries left out", () => {
+  const chat = {
+    title: "제목", name: "n", cwd: "C:\\p",
+    messages: [
+      { role: "user", text: "질문" },
+      { role: "thinking", text: "속생각" },
+      { role: "assistant", text: "답 1" },
+      { role: "tool", text: "Read", tool: { id: "1", name: "Read", input: {}, result: { text: "", isError: true } } },
+      { role: "assistant", text: "답 2" },
+      { role: "turn", text: "3초" },
+      { role: "system", text: "계정 전환" },
+      { role: "user", text: "일", from: "B" },
+    ],
+  } as unknown as Chat;
+  assert.equal(chatMarkdown(chat), ["# 제목", "", "폴더: `C:\\p`", "", "## 나", "", "질문", "", "## Claude", "", "답 1", "", "> 도구 `Read` (실패)", "", "답 2", "", "*계정 전환*", "", "## B 채팅", "", "일", ""].join("\n"));
 });

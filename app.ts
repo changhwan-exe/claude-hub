@@ -1117,6 +1117,11 @@ $("input").oninput = () => {
   slashSel = 0;
   updateSlash();
 };
+$("exportBtn").onclick = async () => {
+  if (!S.cur) return;
+  const file = await hub.call("exportChat", S.cur);
+  if (file) toast(`저장했어요: ${file}`);
+};
 $("stop").onclick = () => S.cur && hub.call("stop", S.cur);
 $("del").onclick = () => {
   const c = curChat();
