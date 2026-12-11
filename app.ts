@@ -267,7 +267,7 @@ function renderAccounts() {
   $("refreshUse").disabled = S.usageLoading;
   $("accList").innerHTML = S.accounts
     .map((a, i) => {
-      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${clock(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
+      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${when(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
       const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}">로그인</button>`;
       const toMain = i === 0 ? "" : `<button data-main="${esc(a.name)}" title="이 계정을 먼저 쓰도록 메인으로 지정">메인으로</button>`;
       return `<div class="acard ${i === 0 ? "ismain" : ""}">
@@ -588,7 +588,7 @@ function renderMeta() {
   const now = S.accounts.find((a) => a.name === c.account);
   $("acct").innerHTML =
     `<option value="">자동 · 지금 ${esc(now?.id ?? c.account)}</option>` +
-    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? " (한도)" : ""}</option>`).join("");
+    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? ` (한도 · ${when(a.limitedUntil)} 풀림)` : ""}</option>`).join("");
   $("acct").value = c.pin ?? "";
 }
 

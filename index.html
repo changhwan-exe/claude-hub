@@ -154,6 +154,9 @@
   #composer { padding: 12px 24px 18px; display: flex; gap: 8px; max-width: 908px; width: 100%; margin: 0 auto; }
   textarea { flex: 1; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 46px; max-height: 200px; }
   #empty { margin: auto; color: var(--dim); text-align: center; }
+  #empty .keys { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 18px auto 0; width: max-content; text-align: left; font-size: 14px; }
+  #empty dt { font: 13px Consolas, monospace; color: var(--text); background: var(--chip); border-radius: 6px; padding: 1px 8px; justify-self: end; }
+  #empty dd { margin: 0; }
   [hidden] { display: none !important; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(560px, 90vw); }
   dialog::backdrop { background: var(--backdrop); }
@@ -268,7 +271,8 @@
     </section>
   </aside>
   <main>
-    <div id="empty">왼쪽에서 채팅을 고르거나 새로 만드세요.</div>
+    <div id="empty"><p>왼쪽에서 채팅을 고르거나 새로 만드세요.</p>
+      <dl class="keys"><dt>Ctrl+Shift+N</dt><dd>폴더 골라 새 채팅</dd><dt>Ctrl+N</dt><dd>보던 폴더에 새 채팅</dd><dt>Ctrl+K</dt><dd>채팅 검색</dd><dt>Alt+↑ / ↓</dt><dd>이전·다음 채팅</dd><dt>Shift+Tab</dt><dd>권한 모드 바꾸기 (입력창)</dd><dt>/</dt><dd>명령 목록 (입력창)</dd><dt>↑</dt><dd>마지막 보낸 글 (빈 입력창)</dd></dl></div>
     <header hidden>
       <div class="hrow"><input id="title" aria-label="채팅 제목 (고쳐 쓸 수 있음)" maxlength="80" spellcheck="false"><button id="newHere" title="이 폴더에서 새 채팅 시작 (Ctrl+N)">+ 새 채팅</button><button id="del">삭제</button></div>
       <div class="hrow"><span class="meta" id="meta"></span>
