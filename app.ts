@@ -200,7 +200,7 @@ function renderList() {
   const q = $("search").value.trim().toLowerCase();
   const groups = new Map<string, Chat[]>();
   for (const c of S.chats.values()) if (!q || matches(c, q)) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
-  if (q && !groups.size) return void ($("list").innerHTML = `<p class="none">"${esc(q)}" 와 맞는 채팅이 없어요</p>`);
+  if (q && !groups.size) return void ($("list").innerHTML = `<p class="none">찾는 채팅이 없어요: ${esc(q)}</p>`);
   $("list").innerHTML = [...groups]
     .map(([cwd, cs]) => {
       const closed = !q && S.collapsed.has(cwd); // 검색 중에는 접은 묶음도 펼쳐 보여 준다
