@@ -236,6 +236,9 @@
   #slash .nm small { color: var(--dim); }
   #slash .ds { color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #slash .pad { padding: 8px 12px; margin: 0; }
+  /* 스크롤을 올려 둔 동안 아래에 뜨는 "맨 아래로"(질문이 기다리면 경고색). 높이만큼 위로 당겨 자리를 차지하지 않는다 */
+  #toBottom { align-self: center; height: 36px; margin: -44px 0 8px; padding: 0 16px; font-size: 14px; border-radius: 999px; background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / .3); position: relative; z-index: 3; }
+  #toBottom.ask { background: var(--warn); border-color: var(--warn); color: var(--on-warn); font-weight: 700; }
 </style>
 </head>
 <body>
@@ -260,6 +263,7 @@
     </header>
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
+    <button id="toBottom" type="button" hidden></button>
     <form id="composer" hidden>
       <div id="attach" hidden></div>
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>

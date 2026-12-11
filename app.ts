@@ -38,6 +38,7 @@ interface Els {
   zoomFrame: HTMLIFrameElement;
   zoomClose: HTMLButtonElement;
   attachBtn: HTMLButtonElement;
+  toBottom: HTMLButtonElement;
   file: HTMLInputElement;
 }
 const $ = <K extends string>(id: K) => document.getElementById(id) as K extends keyof Els ? Els[K] : HTMLElement;
@@ -415,7 +416,21 @@ function renderMsgs() {
   }
   loadImages(box);
   if (atBottom) box.scrollTop = box.scrollHeight;
+  renderToBottom();
 }
+
+// 맨 아래가 안 보일 때만 "맨 아래로". 이 채팅에 답을 기다리는 질문·승인이 있으면 그걸 알린다(아래에 붙어 있어 놓치기 쉽다).
+function renderToBottom() {
+  const box = $("msgs");
+  const away = !box.hidden && box.scrollHeight - box.scrollTop - box.clientHeight >= 80;
+  const asking = [...S.asks.values()].some((a) => a.chatId === S.cur);
+  const btn = $("toBottom");
+  btn.hidden = !away;
+  btn.classList.toggle("ask", asking);
+  btn.textContent = asking ? "⚠ 답을 기다리는 질문 ↓" : "↓ 맨 아래로";
+}
+$("msgs").onscroll = renderToBottom;
+$("toBottom").onclick = () => $("msgs").scrollTo({ top: $("msgs").scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 
 // Claude 의 할 일 목록: 채팅 위에 고정. 완료 ✓ · 진행 중 ▸ · 대기 ○.
 function renderTodos() {
@@ -571,6 +586,7 @@ function select(id: string | null) {
   const c = curChat();
   $("empty").hidden = !!c;
   for (const el of ["msgs", "composer"]) $(el).hidden = !c;
+  $("toBottom").hidden = true;
   document.querySelector("header")!.hidden = !c;
   $("todos").hidden = true; // 이 채팅에 할 일이 있으면 renderMeta 가 다시 보인다
   renderList();
