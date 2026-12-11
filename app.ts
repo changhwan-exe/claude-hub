@@ -181,12 +181,21 @@ const WAIT_MARK = '<span class="wait" title="답을 기다리는 질문·승인�
 const NEW_MARK = '<span class="new" title="안 읽은 답변이 있어요">●</span>';
 const BUSY_MARK = '<span class="dot" title="작업 중"></span>';
 
+// 마지막 활동 시각: 오늘이면 "14:05", 아니면 "12/3". 시각이 기록되기 전 메시지뿐이면 비운다.
+function lastAt(c: Chat) {
+  const at = c.messages.findLast((m) => m.at)?.at;
+  if (!at) return "";
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return `<time title="${d.toLocaleString()}">${today ? clock(at) : `${d.getMonth() + 1}/${d.getDate()}`}</time>`;
+}
+
 function chatRow(c: Chat) {
   const unread = S.unread.has(c.id);
   const states = [isWaiting(c) && "질문 대기", unread && "안 읽은 답변", S.busy.has(c.id) && "작업 중"].filter(Boolean).join(", ");
   return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button" aria-label="${esc(chatTitle(c))}${states ? ` (${states})` : ""}">
     <span class="name" title="${esc(chatTitle(c))}">${isWaiting(c) ? `${WAIT_MARK} ` : ""}${unread ? `${NEW_MARK} ` : ""}${esc(chatTitle(c))}</span>${S.busy.has(c.id) ? BUSY_MARK : "<span></span>"}
-    <span class="sub">${esc(lastLine(c))}</span></div>`;
+    <span class="sub"><span class="lt">${esc(lastLine(c))}</span>${lastAt(c)}</span></div>`;
 }
 
 // 채팅을 폴더(cwd) 단위로 묶어 보여 준다. 묶음은 접을 수 있고, 접힌 묶음 머리에 안 읽음·질문·작업 중 표시가 올라온다.
