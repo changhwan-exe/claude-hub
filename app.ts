@@ -138,6 +138,8 @@ hub.on("chat", (c) => {
 });
 hub.on("removed", (id) => {
   S.chats.delete(id);
+  S.unread.delete(id);
+  drafts.delete(id);
   if (S.cur === id) select(null);
   renderList();
 });
@@ -179,6 +181,7 @@ function chatRow(c: Chat) {
 
 // 채팅을 폴더(cwd) 단위로 묶어 보여 준다. 묶음은 접을 수 있고, 접힌 묶음 머리에 안 읽음·질문·작업 중 표시가 올라온다.
 function renderList() {
+  document.title = S.unread.size ? `(${S.unread.size}) Claude Hub` : "Claude Hub"; // 작업 표시줄에서도 안 읽은 채팅 수가 보이게
   const groups = new Map<string, Chat[]>();
   for (const c of S.chats.values()) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
   $("list").innerHTML = [...groups]

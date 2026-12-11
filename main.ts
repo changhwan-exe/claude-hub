@@ -32,7 +32,11 @@ if (!app.requestSingleInstanceLock()) app.exit(0); // quit 은 whenReady 가 돌
 app.on("second-instance", showWin);
 app.on("before-quit", () => (quitting = true));
 const asks = new Map<string, { req: Ask; resolve: (reply: AskReply) => void }>(); // 권한 질문 id → {req, resolve}
-const emit = (event: keyof Events, data: Events[keyof Events]) => win?.webContents.send(event, data);
+const emit = (event: keyof Events, data: Events[keyof Events]) => {
+  win?.webContents.send(event, data);
+  // 창을 보고 있지 않을 때 답이 끝나거나 질문이 오면 작업 표시줄 단추를 깜빡인다(창을 보면 멈춘다).
+  if (win?.isVisible() && !win.isFocused() && (event === "ask" || (event === "busy" && !(data as Events["busy"]).busy))) win.flashFrame(true);
+};
 // 화면이 부르는 채널. 이름·인자·결과가 types.ts 의 Api 와 어긋나면 컴파일 오류가 난다.
 // 파일이 있으면 JSON 으로 읽고, 없으면 fallback.
 const readJson = <T>(file: string, fallback: T): T => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback);
@@ -132,6 +136,7 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
   });
   win.removeMenu();
+  win.on("focus", () => win?.flashFrame(false));
   lockNav(win); // 답변 속 링크는 기본 브라우저로
   win.on("close", (e) => {
     if (quitting) return;
