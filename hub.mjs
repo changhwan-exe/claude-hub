@@ -14,6 +14,16 @@ export function cliPath() {
   return path.join(path.dirname(pkg), process.platform === "win32" ? "claude.exe" : "claude");
 }
 
+// 계정 폴더에 로그인된 계정의 ID(이메일). 로그인 전이면 null.
+export function accountId(dir) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount?.emailAddress ?? null;
+  } catch {
+    return null;
+  }
+}
+const label = (a) => a.id ?? a.name;
+
 const envFor = (account) => ({ ...process.env, CLAUDE_CONFIG_DIR: account.dir, CLAUDE_HUB: "1" });
 
 // shortcut: 기본 ~/.claude 는 claude2 와 같은 계정이라 뺐다. 계정이 늘면 여기에 한 줄 추가.
@@ -152,17 +162,17 @@ export function extraPlugins(account, accounts) {
 export class Hub {
   // chats: 저장된 채팅 배열, save(): 저장, emit(event, data): 화면에 알림, ask(chatId, req): 권한 질문 → {allow, always}
   // order: 계정 우선순위(첫째가 메인), saveOrder(order): 그 순서 저장
-  constructor({ chats = [], save = () => {}, emit = () => {}, ask, run = query, accounts = ACCOUNTS, log = () => {}, order = [], saveOrder = () => {} }) {
-    Object.assign(this, { chats, save, emit, ask, run, log, saveOrder });
+  constructor({ chats = [], save = () => {}, emit = () => {}, ask, run = query, accounts = ACCOUNTS, log = () => {}, order = [], saveOrder = () => {}, saveAccounts = () => {} }) {
+    Object.assign(this, { chats, save, emit, ask, run, log, saveOrder, saveAccounts });
     const rank = (a) => (order.includes(a.name) ? order.indexOf(a.name) : order.length);
-    this.accounts = [...accounts].sort((a, b) => rank(a) - rank(b));
+    this.accounts = accounts.map((a) => ({ ...a, id: accountId(a.dir) })).sort((a, b) => rank(a) - rank(b));
     this.limitedUntil = {}; // 계정 이름 → 풀리는 시각(ms)
     this.rt = new Map(); // 채팅 id → 실행 상태(저장 안 함)
     this.waiting = new Map(); // 채팅 id → 그 채팅이 결과를 기다리는 상대 채팅 id
   }
 
   accountStatus(now = Date.now()) {
-    return this.accounts.map((a) => ({ name: a.name, limitedUntil: this.limitedUntil[a.name] > now ? this.limitedUntil[a.name] : null }));
+    return this.accounts.map((a) => ({ name: a.name, id: label(a), loggedIn: !!a.id, limitedUntil: this.limitedUntil[a.name] > now ? this.limitedUntil[a.name] : null }));
   }
 
   // 계정 우선순위를 바꾼다. 첫째가 메인. 진행 중인 채팅은 다음 메시지부터 따라간다.
@@ -280,7 +290,7 @@ export class Hub {
     rt.q?.close();
     rt.q = null;
     if (chat.sessionId && !copySession(from.dir, next.dir, chat.cwd, chat.sessionId)) chat.sessionId = null;
-    this.note(chat, { role: "system", text: `계정 전환 ${chat.account} → ${next.name}` });
+    this.note(chat, { role: "system", text: `계정 전환 ${label(from)} → ${label(next)}` });
     chat.account = next.name;
     this.changed(chat);
   }
@@ -449,23 +459,46 @@ export class Hub {
     }
   }
 
-  // `claude mcp login <server>` 를 그 계정으로 실행한다(브라우저 OAuth). 토큰은 Claude Code 가 계정 폴더에 저장한다.
-  mcpLogin(name, server, cli = cliPath()) {
-    const account = this.accounts.find((a) => a.name === name);
+  // claude 명령을 그 계정 폴더로 실행한다(브라우저 OAuth 가 뜬다). 결과는 Claude Code 가 계정 폴더에 저장한다.
+  runCli(account, args, cli = cliPath()) {
     return new Promise((resolve) => {
       let out = "";
-      const p = spawn(cli, ["mcp", "login", server], { env: envFor(account), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const p = spawn(cli, args, { env: envFor(account), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
       const timer = setTimeout(() => p.kill(), 300_000); // 5분 안에 승인 안 하면 포기
       p.stdout.on("data", (d) => (out += d));
       p.stderr.on("data", (d) => (out += d));
       p.on("error", (e) => (clearTimeout(timer), resolve({ ok: false, output: e.message })));
-      p.on("close", (code) => {
-        clearTimeout(timer);
-        // 그 계정으로 돌고 있는 채팅은 다시 띄우지 않고 서버만 다시 연결한다.
-        if (code === 0) for (const c of this.chats) if (c.account === name) this.rt.get(c.id)?.q?.reconnectMcpServer(server).catch(() => {});
-        resolve({ ok: code === 0, output: out.trim().slice(-800) });
-      });
+      p.on("close", (code) => (clearTimeout(timer), resolve({ ok: code === 0, output: out.trim().slice(-800) })));
     });
+  }
+
+  async mcpLogin(name, server, cli) {
+    const r = await this.runCli(this.accounts.find((a) => a.name === name), ["mcp", "login", server], cli);
+    // 그 계정으로 돌고 있는 채팅은 다시 띄우지 않고 서버만 다시 연결한다.
+    if (r.ok) for (const c of this.chats) if (c.account === name) this.rt.get(c.id)?.q?.reconnectMcpServer(server).catch(() => {});
+    return r;
+  }
+
+  // 새 계정을 목록 끝에 넣고 저장한다. dir 을 안 주면 ~/.claude-<name>.
+  addAccount(name, dir) {
+    name = String(name ?? "").trim();
+    if (!/^[\w-]+$/.test(name)) throw new Error("이름은 영문·숫자·_·- 만 쓸 수 있다.");
+    if (this.accounts.some((a) => a.name === name)) throw new Error(`"${name}" 계정이 이미 있다.`);
+    dir = path.resolve(dir?.trim() || path.join(os.homedir(), `.claude-${name}`));
+    if (this.accounts.some((a) => path.resolve(a.dir).toLowerCase() === dir.toLowerCase())) throw new Error("이미 등록된 폴더다.");
+    this.accounts.push({ name, dir, id: accountId(dir), added: true });
+    this.saveAccounts(this.accounts.filter((a) => a.added).map(({ name, dir }) => ({ name, dir })));
+    this.emit("accounts", this.accountStatus());
+  }
+
+  // 그 계정으로 로그인(`claude auth login`). 끝나면 ID 를 다시 읽는다.
+  async loginAccount(name, cli) {
+    const account = this.accounts.find((a) => a.name === name);
+    fs.mkdirSync(account.dir, { recursive: true });
+    const r = await this.runCli(account, ["auth", "login"], cli);
+    account.id = accountId(account.dir);
+    this.emit("accounts", this.accountStatus());
+    return r;
   }
 
   // 개발용: 계정을 한도로 표시해 전환을 시험한다.

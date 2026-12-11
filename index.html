@@ -31,7 +31,12 @@
   #accounts { border-top: 1px solid var(--line); padding: 10px 14px 14px; font-size: 12px; }
   #accounts h2 { font-size: 12px; color: var(--dim); font-weight: 600; margin: 0 0 6px; }
   .acc { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
-  .acc .st { flex: 1; color: var(--ok); }
+  #addAcc { margin-top: 6px; width: 100%; font-size: 12px; padding: 3px; color: var(--dim); }
+  .acc .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  dialog label { display: block; margin: 8px 0; font-size: 12px; color: var(--dim); }
+  dialog input { display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  dialog .err { color: var(--warn); }
+  .acc .st { flex: 1; color: var(--ok); white-space: nowrap; }
   .acc .st.limited { color: var(--warn); }
   .acc button { padding: 0 6px; font-size: 11px; color: var(--dim); }
   .acc .main { color: var(--accent); font-weight: 600; font-size: 11px; }
@@ -73,7 +78,7 @@
   <aside>
     <button id="new">+ 새 채팅 (폴더 선택)</button>
     <nav id="list" aria-label="채팅 목록"></nav>
-    <section id="accounts" aria-label="계정 상태"><h2>계정</h2><div id="accList"></div></section>
+    <section id="accounts" aria-label="계정 상태"><h2>계정</h2><div id="accList"></div><button id="addAcc">+ 계정 추가</button></section>
   </aside>
   <main>
     <div id="empty">왼쪽에서 채팅을 고르거나 새로 만드세요.</div>
@@ -92,6 +97,16 @@
     <div id="mcpList"></div>
     <pre id="mcpOut" hidden></pre>
     <form method="dialog" style="text-align:right;margin-top:12px"><button>닫기</button></form>
+  </dialog>
+  <dialog id="addDlg" aria-labelledby="addTitle">
+    <form id="addForm">
+      <h2 id="addTitle">계정 추가</h2>
+      <p class="hint">추가하면 브라우저가 열려 로그인합니다. 로그인한 계정의 이메일이 ID 로 표시됩니다.</p>
+      <label>이름 <input id="addName" required pattern="[\w\-]+" placeholder="예: claude4"></label>
+      <label>설정 폴더 (비우면 ~/.claude-이름) <input id="addDir" placeholder="C:\Users\...\.claude-4"></label>
+      <p id="addErr" class="hint err" role="alert" hidden></p>
+      <div style="text-align:right;margin-top:12px"><button type="button" id="addCancel">취소</button> <button>추가</button></div>
+    </form>
   </dialog>
   <script src="node_modules/marked/lib/marked.umd.js"></script>
   <script src="app.js"></script>

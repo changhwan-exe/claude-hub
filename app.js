@@ -57,8 +57,9 @@ function renderAccounts() {
   $("accList").innerHTML = S.accounts
     .map((a, i) => {
       const st = a.limitedUntil ? `한도 · ${new Date(a.limitedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} 풀림` : "사용 가능";
-      const rank = i === 0 ? '<span class="main">메인</span>' : `<button data-up="${i}" aria-label="${esc(a.name)} 우선순위 올리기" title="우선순위 올리기">↑</button>`;
-      return `<div class="acc">${rank}<span>${esc(a.name)}</span><span class="st ${a.limitedUntil ? "limited" : ""}">${st}</span>
+      const rank = i === 0 ? '<span class="main">메인</span>' : `<button data-up="${i}" aria-label="${esc(a.id)} 우선순위 올리기" title="우선순위 올리기">↑</button>`;
+      const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}" title="이 계정으로 로그인 (브라우저가 열립니다)">로그인</button>`;
+      return `<div class="acc">${rank}<span class="id" title="${esc(a.id)}">${esc(a.id)}</span><span class="st ${a.limitedUntil ? "limited" : ""}">${st}</span>${login}
         <button data-mcp="${esc(a.name)}" title="이 계정의 MCP 연결 상태와 로그인">MCP</button><button data-limit="${esc(a.name)}" title="개발용: 이 계정을 1분 동안 한도로 표시해 전환을 시험">한도 시험</button></div>`;
     })
     .join("");
@@ -87,7 +88,7 @@ function renderMsgs() {
 // 지금 이 채팅이 어느 계정에서 도는지 + 폴더.
 function renderMeta() {
   const c = S.chats.get(S.cur);
-  if (c) $("meta").textContent = `${c.account} · ${c.cwd}`;
+  if (c) $("meta").textContent = `${S.accounts.find((a) => a.name === c.account)?.id ?? c.account} · ${c.cwd}`;
 }
 
 function renderComposer() {
@@ -130,8 +131,13 @@ $("list").onkeydown = (e) => {
 };
 
 $("accList").onclick = (e) => {
-  const { limit, up, mcp } = e.target.dataset;
+  const { limit, up, mcp, login } = e.target.dataset;
   if (limit) hub.call("forceLimit", limit);
+  if (login) {
+    e.target.disabled = true;
+    e.target.textContent = "브라우저에서 승인하세요…";
+    hub.call("loginAccount", login).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
+  }
   if (mcp) openMcp(mcp);
   if (up) {
     const names = S.accounts.map((a) => a.name);
@@ -140,6 +146,26 @@ $("accList").onclick = (e) => {
     hub.call("setOrder", names);
   }
 };
+$("addAcc").onclick = () => {
+  $("addErr").hidden = true;
+  $("addForm").reset();
+  $("addDlg").showModal();
+  $("addName").focus();
+};
+$("addForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const r = await hub.call("addAccount", $("addName").value, $("addDir").value);
+  if (r.error) {
+    $("addErr").textContent = r.error;
+    $("addErr").hidden = false;
+    return;
+  }
+  $("addDlg").close();
+  // 추가한 계정은 바로 로그인까지 이어 준다. 목록에 나타난 뒤 그 계정의 로그인 버튼을 누른 것과 같다.
+  hub.call("loginAccount", $("addName").value.trim()).then((l) => l.ok || alert(`로그인 실패\n${l.output}`));
+};
+$("addCancel").onclick = () => $("addDlg").close();
+
 const MCP_STATUS = { connected: "연결됨", "needs-auth": "로그인 필요", failed: "실패", pending: "연결 중", disabled: "꺼짐" };
 
 async function openMcp(account) {

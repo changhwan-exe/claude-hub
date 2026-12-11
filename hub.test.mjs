@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Hub, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.mjs";
+import { Hub, accountId, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
 
@@ -213,4 +213,23 @@ test("extraPlugins loads synced plugins the account lacks, from the other accoun
   assert.deepEqual(Object.keys(syncedPlugins(a.dir)).sort(), ["budget", "exam", "unity"]);
   assert.deepEqual(extraPlugins(b, [a, b]).map((p) => path.basename(p.path)).sort(), ["budget~g2", "unity"]);
   assert.deepEqual(extraPlugins(a, [a, b]), []);
+});
+
+test("account ID is the logged-in email, falling back to the name; addAccount validates and saves", () => {
+  const dir = tmp();
+  assert.equal(accountId(dir), null);
+  fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@example.com" } }));
+  assert.equal(accountId(dir), "me@example.com");
+
+  let saved;
+  const hub = new Hub({ accounts: [{ name: "a1", dir }, { name: "a2", dir: path.join(tmp(), "a2") }], saveAccounts: (l) => (saved = l) });
+  assert.deepEqual(hub.accountStatus().map((a) => [a.id, a.loggedIn]), [["me@example.com", true], ["a2", false]]);
+
+  const d3 = path.join(tmp(), "a3");
+  hub.addAccount("a3", d3);
+  assert.deepEqual(saved, [{ name: "a3", dir: d3 }]); // 코드의 기본 계정은 저장 대상이 아니다
+  assert.equal(hub.accounts.at(-1).name, "a3");
+  assert.throws(() => hub.addAccount("a3", path.join(tmp(), "x")), /이미 있다/);
+  assert.throws(() => hub.addAccount("a4", d3), /이미 등록된 폴더/);
+  assert.throws(() => hub.addAccount("bad name!"), /영문/);
 });

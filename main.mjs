@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { Hub, MODELS, EFFORTS } from "./hub.mjs";
+import { Hub, MODELS, EFFORTS, ACCOUNTS } from "./hub.mjs";
 
 let win = null;
 const asks = new Map(); // 권한 질문 id → {req, resolve}
@@ -28,7 +28,11 @@ app.whenReady().then(() => {
   const orderFile = path.join(app.getPath("userData"), "order.json");
   const order = fs.existsSync(orderFile) ? JSON.parse(fs.readFileSync(orderFile, "utf8")) : [];
   const saveOrder = (names) => fs.writeFileSync(orderFile, JSON.stringify(names));
-  const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder });
+  // 앱에서 추가한 계정은 코드의 ACCOUNTS 뒤에 붙는다.
+  const accountsFile = path.join(app.getPath("userData"), "accounts.json");
+  const added = fs.existsSync(accountsFile) ? JSON.parse(fs.readFileSync(accountsFile, "utf8")) : [];
+  const saveAccounts = (list) => fs.writeFileSync(accountsFile, JSON.stringify(list));
+  const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, accounts: [...ACCOUNTS, ...added.map((a) => ({ ...a, added: true }))] });
 
   ipcMain.handle("state", () => ({
     chats: hub.chats,
@@ -39,6 +43,16 @@ app.whenReady().then(() => {
     efforts: EFFORTS,
   }));
   ipcMain.handle("setOrder", (_, names) => hub.setOrder(names));
+  // 입력 오류는 예외 대신 {error} 로 돌려줘서 화면이 그대로 보여 주게 한다.
+  ipcMain.handle("addAccount", (_, name, dir) => {
+    try {
+      hub.addAccount(name, dir);
+      return {};
+    } catch (e) {
+      return { error: e.message };
+    }
+  });
+  ipcMain.handle("loginAccount", (_, name) => hub.loginAccount(name));
   ipcMain.handle("mcpStatus", (_, account) => hub.mcpStatus(account));
   ipcMain.handle("mcpLogin", (_, account, server) => hub.mcpLogin(account, server));
   ipcMain.handle("setOptions", (_, id, opts) => hub.setOptions(id, opts));
