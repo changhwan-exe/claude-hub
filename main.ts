@@ -25,6 +25,7 @@ const ARTIFACT_CSP = [
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let titleOf = (_id: string) => ""; // 채팅 id → 제목(허브가 생기면 채운다). 알림 글에 쓴다
+let saveLimits = () => {}; // 계정 한도 풀림 시각 저장(허브가 생기면 채운다)
 let quitting = false; // false 면 창 닫기는 트레이로 숨기기
 // shortcut: 임시 단색 아이콘, 앱 아이콘 생기면 교체
 const TRAY_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGO4WR7+nxLMMGrAqAGjBgwXAwBbv6YfPBdm3gAAAABJRU5ErkJggg==";
@@ -35,6 +36,7 @@ app.on("before-quit", () => (quitting = true));
 const asks = new Map<string, { req: Ask; resolve: (reply: AskReply) => void }>(); // 권한 질문 id → {req, resolve}
 const emit = (event: keyof Events, data: Events[keyof Events]) => {
   win?.webContents.send(event, data);
+  if (event === "accounts") saveLimits(); // 한도가 바뀌면 accounts 를 알린다
   // 창을 보고 있지 않을 때 답이 끝나거나 질문이 오면 작업 표시줄 단추를 깜빡인다(창을 보면 멈춘다).
   const done = event === "busy" && !(data as Events["busy"]).busy;
   if (win?.isVisible() && !win.isFocused() && (event === "ask" || done)) win.flashFrame(true);
@@ -92,6 +94,14 @@ app.whenReady().then(() => {
     return new Response(new Uint8Array(fs.readFileSync(file)), { headers: { "Content-Type": mimeOf(file), "Content-Security-Policy": ARTIFACT_CSP, "Access-Control-Allow-Origin": "*" } });
   });
   const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS, ...added.map((a) => ({ ...a, added: true }))] });
+  // 한도 풀림 시각을 다음 실행에도 기억한다. 안 그러면 다시 켠 뒤 한도 걸린 계정으로 한 번 시도하고서야 옮겨 간다.
+  // 이미 지난 시각과 지금 없는 계정은 버린다(남겨 두면 "모든 계정 한도" 대기 시각 계산이 어긋난다).
+  const limitsFile = path.join(app.getPath("userData"), "limits.json");
+  try {
+    for (const [name, at] of Object.entries(readJson<Record<string, number>>(limitsFile, {})))
+      if (typeof at === "number" && at > Date.now() && hub.accounts.some((a) => a.name === name)) hub.limitedUntil[name] = at;
+  } catch {}
+  saveLimits = () => fs.writeFile(limitsFile, JSON.stringify(hub.limitedUntil), () => {});
   titleOf = (id) => {
     const c = hub.find(id);
     return c ? c.title || c.name : "";
