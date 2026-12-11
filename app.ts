@@ -175,10 +175,16 @@ function lastLine(c: Chat) {
   return "새 채팅";
 }
 
+// 목록의 상태 표시. 모양만으로는 뜻을 알기 어려워 마우스를 올리면 글로 보이고, 화면 읽기 프로그램도 읽는다.
+const WAIT_MARK = '<span class="wait" title="답을 기다리는 질문·승인이 있어요">⚠</span>';
+const NEW_MARK = '<span class="new" title="안 읽은 답변이 있어요">●</span>';
+const BUSY_MARK = '<span class="dot" title="작업 중"></span>';
+
 function chatRow(c: Chat) {
   const unread = S.unread.has(c.id);
-  return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button"${unread ? ' aria-label="안 읽은 답변 있음"' : ""}>
-    <span class="name" title="${esc(chatTitle(c))}">${isWaiting(c) ? "⚠ " : ""}${unread ? '<span class="new" aria-hidden="true">●</span> ' : ""}${esc(chatTitle(c))}</span>${S.busy.has(c.id) ? '<span class="dot" title="작업 중"></span>' : "<span></span>"}
+  const states = [isWaiting(c) && "질문 대기", unread && "안 읽은 답변", S.busy.has(c.id) && "작업 중"].filter(Boolean).join(", ");
+  return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button" aria-label="${esc(chatTitle(c))}${states ? ` (${states})` : ""}">
+    <span class="name" title="${esc(chatTitle(c))}">${isWaiting(c) ? `${WAIT_MARK} ` : ""}${unread ? `${NEW_MARK} ` : ""}${esc(chatTitle(c))}</span>${S.busy.has(c.id) ? BUSY_MARK : "<span></span>"}
     <span class="sub">${esc(lastLine(c))}</span></div>`;
 }
 
@@ -199,7 +205,7 @@ function renderList() {
     .map(([cwd, cs]) => {
       const closed = !q && S.collapsed.has(cwd); // 검색 중에는 접은 묶음도 펼쳐 보여 준다
       const flags = closed
-        ? `${cs.some(isWaiting) ? "⚠" : ""}${cs.some((c) => S.unread.has(c.id)) ? '<span class="new" aria-hidden="true">●</span>' : ""}${cs.some((c) => S.busy.has(c.id)) ? '<span class="dot" title="작업 중"></span>' : ""}`
+        ? `${cs.some(isWaiting) ? WAIT_MARK : ""}${cs.some((c) => S.unread.has(c.id)) ? NEW_MARK : ""}${cs.some((c) => S.busy.has(c.id)) ? BUSY_MARK : ""}`
         : "";
       return `<div class="grp"><div class="gh">
         <button class="gt" data-fold="${esc(cwd)}" aria-expanded="${!closed}" title="${esc(cwd)}"><span class="caret" aria-hidden="true">▾</span><span class="fn">${esc(folderName(cwd))}</span>${flags}</button>
