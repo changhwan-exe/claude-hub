@@ -21,6 +21,7 @@ interface Els {
   mcpAll: HTMLButtonElement;
   stop: HTMLButtonElement;
   title: HTMLInputElement;
+  search: HTMLInputElement;
   addName: HTMLInputElement;
   addDir: HTMLInputElement;
   input: HTMLTextAreaElement;
@@ -180,13 +181,21 @@ function chatRow(c: Chat) {
 }
 
 // 채팅을 폴더(cwd) 단위로 묶어 보여 준다. 묶음은 접을 수 있고, 접힌 묶음 머리에 안 읽음·질문·작업 중 표시가 올라온다.
+// 검색어가 제목·폴더·내가 한 말·답변 중 하나에 들어 있는 채팅(대소문자 무시).
+function matches(c: Chat, q: string) {
+  const has = (t: string) => t.toLowerCase().includes(q);
+  return has(chatTitle(c)) || has(c.cwd) || c.messages.some((m) => (m.role === "user" || m.role === "assistant") && has(m.text));
+}
+
 function renderList() {
   document.title = S.unread.size ? `(${S.unread.size}) Claude Hub` : "Claude Hub"; // 작업 표시줄에서도 안 읽은 채팅 수가 보이게
+  const q = $("search").value.trim().toLowerCase();
   const groups = new Map<string, Chat[]>();
-  for (const c of S.chats.values()) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  for (const c of S.chats.values()) if (!q || matches(c, q)) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  if (q && !groups.size) return void ($("list").innerHTML = `<p class="none">"${esc(q)}" 와 맞는 채팅이 없어요</p>`);
   $("list").innerHTML = [...groups]
     .map(([cwd, cs]) => {
-      const closed = S.collapsed.has(cwd);
+      const closed = !q && S.collapsed.has(cwd); // 검색 중에는 접은 묶음도 펼쳐 보여 준다
       const flags = closed
         ? `${cs.some(isWaiting) ? "⚠" : ""}${cs.some((c) => S.unread.has(c.id)) ? '<span class="new" aria-hidden="true">●</span>' : ""}${cs.some((c) => S.busy.has(c.id)) ? '<span class="dot" title="작업 중"></span>' : ""}`
         : "";
@@ -648,6 +657,42 @@ $("list").onkeydown = (e) => {
   const t = e.target as HTMLElement;
   if (e.key === "Enter" && t.classList.contains("chat") && t.dataset.id) select(t.dataset.id);
 };
+
+// 목록에 보이는 채팅 순서(접힌 묶음·검색에서 빠진 채팅은 없음).
+const visibleChats = () => [...$("list").querySelectorAll<HTMLElement>(".chat")].map((el) => el.dataset.id!);
+
+$("search").oninput = () => renderList();
+$("search").onkeydown = (e) => {
+  if (e.key === "Escape") {
+    $("search").value = "";
+    renderList();
+    if (S.cur) $("input").focus();
+  }
+  if (e.key === "Enter") {
+    const first = visibleChats()[0];
+    if (first) select(first);
+  }
+};
+
+// 단축키: Ctrl+K 검색, Ctrl+N 이 폴더에 새 채팅, Ctrl+Shift+N 폴더 골라 새 채팅, Alt+↑↓ 목록의 이전·다음 채팅.
+document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey && !e.altKey && k === "k") {
+    e.preventDefault();
+    $("search").focus();
+    $("search").select();
+  } else if (e.ctrlKey && !e.altKey && k === "n") {
+    e.preventDefault();
+    (e.shiftKey || !S.cur ? $("new") : $("newHere")).click();
+  } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+    const ids = visibleChats();
+    if (!ids.length) return;
+    e.preventDefault();
+    const i = S.cur ? ids.indexOf(S.cur) : -1;
+    select(ids[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : ids.length - 1)) % ids.length]);
+  }
+});
 
 const loginAccount = (name: string) => hub.call("loginAccount", name).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
 $("refreshUse").onclick = loadUsage;
