@@ -403,7 +403,16 @@ function renderMsgs() {
   const box = $("msgs");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const asks = [...S.asks.values()].filter((a) => a.chatId === S.cur).map((a) => (a.toolName === "AskUserQuestion" ? questionHtml(a) : a.toolName === "ExitPlanMode" ? planAskHtml(a) : toolAskHtml(a)));
+  // 질문 카드의 "기타" 칸에 쓰는 중이면, 카드가 다시 그려져도 커서를 그 자리로 돌려놓는다.
+  const typing = document.activeElement instanceof HTMLInputElement && box.contains(document.activeElement) && document.activeElement.matches("[data-other]") ? document.activeElement : null;
+  const fs = typing?.closest<HTMLElement>("fieldset[data-qid]");
+  const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const;
   patch(box, [...c.messages.map(msgHtml), ...asks]);
+  if (typing && fs && !typing.isConnected) {
+    const again = box.querySelector<HTMLInputElement>(`fieldset[data-qid="${fs.dataset.qid}"][data-qi="${fs.dataset.qi}"] [data-other]`);
+    again?.focus();
+    again?.setSelectionRange(...caret);
+  }
   loadImages(box);
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
