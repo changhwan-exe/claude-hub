@@ -148,7 +148,7 @@ hub.on("removed", (id) => {
 const busySince = new Map<string, number>(); // 채팅 id → 작업을 시작한 시각(경과 시간 표시용)
 hub.on("busy", ({ id, busy }) => {
   busy ? S.busy.add(id) : S.busy.delete(id);
-  busy ? busySince.has(id) || busySince.set(id, Date.now()) : busySince.delete(id);
+  busy ? busySince.has(id) || busySince.set(id, Date.now()) : (busySince.delete(id), stopping.delete(id));
   // 끝났는데 그 채팅을 보고 있지 않으면 안 읽음. 한도로 곧바로 이어 시작하면(busy 다시 true) 취소.
   !busy && (id !== S.cur || !document.hasFocus()) ? S.unread.add(id) : S.unread.delete(id);
   renderList();
@@ -613,9 +613,13 @@ function renderMeta() {
   $("acct").value = c.pin ?? "";
 }
 
+const stopping = new Set<string>(); // 중단을 눌렀고 아직 멈추지 않은 채팅
 function renderComposer() {
   const busy = !!S.cur && S.busy.has(S.cur);
   $("stop").hidden = !busy;
+  const asked = !!S.cur && stopping.has(S.cur);
+  $("stop").disabled = asked;
+  $("stop").textContent = asked ? "중단 중…" : "중단";
 }
 
 // 화면 아래 잠깐 뜨는 알림(작업을 막는 alert 대신). 누르면 바로 닫힌다. bad 면 경고색에 더 오래.
@@ -967,6 +971,7 @@ const dropAsk = (id: string) => {
   S.asks.delete(id);
   renderMsgs();
   renderList();
+  $("input").focus(); // 답한 카드가 사라지며 포커스를 잃지 않게
 };
 
 // ---- 입력창: 이미지 첨부(붙여넣기·끌어다 놓기·버튼) ----
@@ -1131,7 +1136,14 @@ $("exportBtn").onclick = async () => {
   const file = await hub.call("exportChat", S.cur);
   if (file) toast(`저장했어요: ${file}`);
 };
-$("stop").onclick = () => S.cur && hub.call("stop", S.cur);
+$("stop").onclick = () => {
+  if (!S.cur) return;
+  const id = S.cur;
+  stopping.add(id);
+  renderComposer();
+  hub.call("stop", id);
+  setTimeout(() => stopping.delete(id) && renderComposer(), 10_000); // 10초 안에 안 멈추면 다시 누를 수 있게
+};
 $("del").onclick = () => {
   const c = curChat();
   if (c && confirm(`"${chatTitle(c)}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
