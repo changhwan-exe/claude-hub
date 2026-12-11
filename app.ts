@@ -787,6 +787,8 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && !e.altKey && k === "n") {
     e.preventDefault();
     (e.shiftKey || !S.cur ? $("new") : $("newHere")).click();
+  } else if (S.cur && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    $("input").focus(); // 대화를 읽다가(포커스 없음) 바로 치면 입력창으로. 이번 글자도 입력창에 들어간다
   } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !(e.target instanceof HTMLSelectElement)) {
     // 선택 상자에서 Alt+↓ 는 목록 열기라 건드리지 않는다
     const ids = visibleChats();
