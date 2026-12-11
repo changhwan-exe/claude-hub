@@ -283,13 +283,24 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 const imgsHtml = (ids: string[] | undefined, alt: string) => (ids?.length ? `<div class="imgs">${ids.map((id) => `<img data-img="${esc(id)}" alt="${alt}" tabindex="0">`).join("")}</div>` : "");
 
+// 화면 갱신은 메시지가 하나 늘 때마다 채팅 전체를 다시 그린다. 답변 글은 한 번 기록되면 안 바뀌므로 마크다운·문법 색 결과를 글 기준으로 재사용한다.
+const mdCache = new Map<string, string>();
+function md(text: string) {
+  let html = mdCache.get(text);
+  if (html === undefined) {
+    if (mdCache.size > 3000) mdCache.clear(); // shortcut: 넘치면 통째로 비운다. 아주 긴 채팅을 여럿 오가며 느려지면 LRU 로
+    mdCache.set(text, (html = marked.parse(text)));
+  }
+  return html;
+}
+
 function msgHtml(m: Message, i: number): string {
   const imgs = imgsHtml(m.images, "첨부 이미지");
   switch (m.role) {
     case "user":
       return `<div class="m user"${m.at ? ` title="${when(m.at)}"` : ""}>${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
     case "assistant":
-      return `<div class="m assistant">${marked.parse(m.text)}<button type="button" class="copymsg" data-copymsg="${i}" aria-label="답변 복사 (마크다운)">복사</button></div>`;
+      return `<div class="m assistant">${md(m.text)}<button type="button" class="copymsg" data-copymsg="${i}" aria-label="답변 복사 (마크다운)">복사</button></div>`;
     case "tool":
       return toolHtml(m);
     case "thinking":
