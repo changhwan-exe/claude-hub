@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, protocol, Tray, Menu, nativeImage } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, protocol, Tray, Menu, nativeImage, screen } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -128,17 +128,40 @@ app.whenReady().then(() => {
     asks.delete(id);
   });
 
+  // 창 크기·위치·확대 비율은 다음 실행에도 그대로. 저장된 자리가 지금 연결된 화면 밖이면(모니터를 뺐을 때) 기본 자리로.
+  const viewFile = path.join(app.getPath("userData"), "window.json");
+  let view: { bounds?: Electron.Rectangle; zoom?: number; max?: boolean } = {};
+  try {
+    view = readJson(viewFile, {}); // 깨져 있어도 앱은 기본 창으로 뜬다
+  } catch {}
+  const onScreen = (b?: Electron.Rectangle) => !!b && screen.getAllDisplays().some(({ workArea: d }) => b.x < d.x + d.width && b.x + b.width > d.x && b.y < d.y + d.height && b.y + b.height > d.y);
+  const saveView = () => win && fs.writeFileSync(viewFile, JSON.stringify({ bounds: win.getNormalBounds(), zoom: win.webContents.getZoomLevel(), max: win.isMaximized() }));
   win = new BrowserWindow({
     width: 1280,
     height: 860,
+    ...(onScreen(view.bounds) ? view.bounds : {}),
     title: "Claude Hub",
     backgroundColor: "#1b1b1a",
     webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
   });
+  if (view.max) win.maximize();
   win.removeMenu();
   win.on("focus", () => win?.flashFrame(false));
+  win.webContents.on("did-finish-load", () => win?.webContents.setZoomLevel(view.zoom ?? 0));
+  // 메뉴를 없애서 사라진 확대 단축키: Ctrl+= 크게, Ctrl+- 작게, Ctrl+0 원래대로.
+  win.webContents.on("before-input-event", (e, input) => {
+    if (input.type !== "keyDown" || !input.control || input.alt) return;
+    const wc = win!.webContents;
+    const step = { "=": 0.5, "+": 0.5, "-": -0.5 }[input.key];
+    if (step) wc.setZoomLevel(Math.min(3, Math.max(-3, wc.getZoomLevel() + step)));
+    else if (input.key === "0") wc.setZoomLevel(0);
+    else return;
+    e.preventDefault();
+    saveView();
+  });
   lockNav(win); // 답변 속 링크는 기본 브라우저로
   win.on("close", (e) => {
+    saveView();
     if (quitting) return;
     e.preventDefault();
     win?.hide();
