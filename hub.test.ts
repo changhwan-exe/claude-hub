@@ -200,6 +200,17 @@ test("permissionMode is passed at start and setPermissionMode saves + updates th
   assert.deepEqual(seen, ["plan"]);
   assert.deepEqual(set, ["acceptEdits"]);
   assert.equal(c.permissionMode, "acceptEdits");
+
+  // 예전에 저장된 bypassPermissions 는 default 로 넘어가고 위험 허용 옵션은 없다
+  let opts: Record<string, unknown> = {};
+  const { hub: h2 } = makeHub(async function* () { yield* done("ok"); });
+  const run2 = h2.run;
+  h2.run = asRun((args: Parameters<typeof query>[0]) => ((opts = { ...args.options }), run2(args)));
+  const old = h2.create({ name: "B", cwd: tmp() });
+  old.permissionMode = "bypassPermissions";
+  await h2.send(old.id, "x");
+  assert.equal(opts.permissionMode, "default");
+  assert.ok(!("allowDangerouslySkipPermissions" in opts));
 });
 
 test("mcpStatus waits until servers stop pending, then closes the probe session", async () => {
@@ -272,6 +283,17 @@ test("AskUserQuestion: answers go into the tool input; an empty reply denies", a
   const chat = { id: "c" } as Chat;
   assert.deepEqual(await mk({ answers: { "Q?": "A" } }).permission(chat, "AskUserQuestion", input), { behavior: "allow", updatedInput: { ...input, answers: { "Q?": "A" } } });
   assert.equal((await mk({}).permission(chat, "AskUserQuestion", input)).behavior, "deny");
+});
+
+test("ExitPlanMode: the chosen mode is applied on allow; deny keeps the mode", async () => {
+  const input = { plan: "# p" };
+  const mk = (reply: AskReply) => new Hub({ accounts: [{ name: "a1", dir: tmp() }], ask: async () => reply });
+  const chat = { id: "c", permissionMode: "plan" } as Chat;
+  assert.deepEqual(await mk({ allow: true, mode: "auto" }).permission(chat, "ExitPlanMode", input), { behavior: "allow", updatedInput: input, updatedPermissions: [{ type: "setMode", mode: "auto", destination: "session" }] });
+  assert.equal(chat.permissionMode, "auto");
+  chat.permissionMode = "plan";
+  assert.equal((await mk({}).permission(chat, "ExitPlanMode", input)).behavior, "deny");
+  assert.equal(chat.permissionMode, "plan");
 });
 
 test("usage maps plan windows per account and reports a failing account as {error}", async () => {
@@ -429,4 +451,12 @@ test("artifact cards: publish stores a copy, edit patches it, same slug updates 
   hub.toolUse(c, "evil", "mcp__claude-artifacts__publish_version", { content: "x" });
   hub.toolResult(c, { tool_use_id: "evil", content: [{ type: "text", text: JSON.stringify({ slug: "../x", url: "https://claude.ai/artifact/E" }) }] });
   assert.equal(cards().length, 3); // 경로로 쓸 수 없는 slug 는 거부
+});
+
+test("edit: changes a found chat and saves, ignores an unknown id", () => {
+  const { hub } = makeHub(async function* (acc) { yield* done(acc); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  assert.equal(hub.edit(c.id, (x) => (x.title = "t")), c);
+  assert.equal(c.title, "t");
+  assert.equal(hub.edit("없음", () => assert.fail("must not run")), undefined);
 });

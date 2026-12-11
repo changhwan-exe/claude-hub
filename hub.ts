@@ -44,6 +44,7 @@ export function accountPlan(dir: string): string | null {
   return x ? `${name} ×${x}` : name;
 }
 const label = (a: Account): string => a.id ?? a.name;
+export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const envFor = (account: Account) => ({ ...process.env, CLAUDE_CONFIG_DIR: account.dir, CLAUDE_HUB: "1" });
 
@@ -145,6 +146,10 @@ interface ModelDef {
   advisor?: string;
   auto?: boolean;
 }
+// CLI 처럼 4개만 쓴다. 예전에 저장된 bypassPermissions 등은 default 로 바꾼다.
+export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
+const safeMode = (m?: string): PermissionMode => ((PERMISSION_MODES as readonly string[]).includes(m ?? "") ? (m as PermissionMode) : "default");
+
 export const MODELS: ModelDef[] = [
   { id: "auto", label: "자동 (리드 Opus medium + 역할 에이전트)", model: "opus", effort: "medium", advisor: "opus", auto: true },
   { id: "", label: "기본 (계정 설정)" },
@@ -279,7 +284,7 @@ export class Hub {
   }
 
   accountStatus(now = Date.now()): AccountStatus[] {
-    return this.accounts.map((a) => ({ name: a.name, id: label(a), plan: a.plan, loggedIn: !!a.id, limitedUntil: this.limitedUntil[a.name] > now ? this.limitedUntil[a.name] : null }));
+    return this.accounts.map((a) => ({ name: a.name, id: label(a), plan: a.plan, loggedIn: !!a.id, limitedUntil: this.isLimited(a.name, now) ? this.limitedUntil[a.name] : null }));
   }
 
   // 계정 우선순위를 바꾼다. 첫째가 메인. 진행 중인 채팅은 다음 메시지부터 따라간다.
@@ -289,47 +294,49 @@ export class Hub {
     this.emit("accounts", this.accountStatus());
   }
 
+  isLimited(name: string, now = Date.now()): boolean {
+    return this.limitedUntil[name] > now;
+  }
+
   // 우선순위대로 보고 한도 안 걸린 첫 계정.
   pickAccount(now = Date.now()): Account | null {
-    return this.accounts.find((a) => !(this.limitedUntil[a.name] > now)) ?? null;
+    return this.accounts.find((a) => !this.isLimited(a.name, now)) ?? null;
   }
 
   // 이 채팅이 쓸 계정: 고정한 계정이 쓸 수 있으면 그 계정, 한도에 걸렸거나 고정이 없으면 우선순위 자동 선택.
   pickFor(chat: Chat, now = Date.now()): Account | null {
     const pinned = chat.pin ? this.accounts.find((a) => a.name === chat.pin) : undefined;
-    return pinned && !(this.limitedUntil[pinned.name] > now) ? pinned : this.pickAccount(now);
+    return pinned && !this.isLimited(pinned.name, now) ? pinned : this.pickAccount(now);
   }
 
   // 채팅의 계정을 고정한다(""/null 이면 자동). 다음 메시지부터 적용된다.
   setAccount(chatId: string, name: string | null) {
-    const chat = this.find(chatId);
-    if (!chat) return;
-    chat.pin = this.accounts.some((a) => a.name === name) ? name : null;
-    this.changed(chat);
+    this.edit(chatId, (chat) => (chat.pin = this.accounts.some((a) => a.name === name) ? name : null));
   }
 
   rename(chatId: string, title: string) {
+    this.edit(chatId, (chat) => (chat.title = String(title ?? "").trim().slice(0, 80)));
+  }
+
+  // 채팅을 찾아 fn 으로 고치고 저장·알림. 없으면 아무것도 안 한다.
+  edit(chatId: string, fn: (chat: Chat) => unknown): Chat | undefined {
     const chat = this.find(chatId);
     if (!chat) return;
-    chat.title = String(title ?? "").trim().slice(0, 80);
+    fn(chat);
     this.changed(chat);
+    return chat;
   }
 
   // 채팅의 모델·노력 설정. 다음 메시지부터 적용된다.
   setOptions(chatId: string, { model, effort }: { model: string; effort: string }) {
-    const chat = this.find(chatId);
-    if (!chat) return;
-    Object.assign(chat, { model, effort });
-    this.changed(chat);
+    this.edit(chatId, (chat) => Object.assign(chat, { model, effort }));
   }
 
   // 권한 모드. 살아있는 세션에는 바로 적용하고, 없으면 다음 세션 시작 때 적용된다.
   async setPermissionMode(chatId: string, mode: PermissionMode) {
-    const chat = this.find(chatId);
-    if (!chat) return;
-    chat.permissionMode = mode;
-    this.changed(chat);
-    await this.runtime(chat).q?.setPermissionMode(mode);
+    mode = safeMode(mode);
+    const chat = this.edit(chatId, (c) => (c.permissionMode = mode));
+    if (chat) await this.runtime(chat).q?.setPermissionMode(mode);
   }
 
   find(nameOrId: string): Chat | undefined {
@@ -346,7 +353,7 @@ export class Hub {
   // model·effort·pin·permissionMode 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
   create({ name, cwd, model = "auto", effort = "", pin = null, permissionMode = "default" }: { name?: string; cwd: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }): Chat {
     pin = this.accounts.some((a) => a.name === pin) ? pin : null; // 지워진 계정은 자동으로
-    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, permissionMode, messages: [], todos: [] };
+    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, permissionMode: safeMode(permissionMode), messages: [], todos: [] };
     this.chats.push(chat);
     this.changed(chat);
     return chat;
@@ -365,6 +372,11 @@ export class Hub {
     this.emit("chat", chat);
   }
 
+  // base64 이미지들을 저장하고 id 만 모은다(저장 안 된 건 뺀다).
+  saveImages(imgs: [data: string, mediaType: string][]): string[] {
+    return imgs.map(([data, type]) => this.saveImage(Buffer.from(data, "base64"), type)).filter(Boolean);
+  }
+
   note(chat: Chat, msg: Message) {
     chat.messages.push(msg);
     this.changed(chat);
@@ -377,7 +389,7 @@ export class Hub {
     const sender = from ? this.find(from) : undefined;
     // 제목을 안 정했으면 첫 메시지 첫 줄로.
     if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
-    const saved = images.map((i) => this.saveImage(Buffer.from(i.data, "base64"), i.mediaType)).filter(Boolean);
+    const saved = this.saveImages(images.map((i) => [i.data, i.mediaType]));
     this.note(chat, { role: "user", text: body, from: sender?.name ?? null, ...(saved.length ? { images: saved } : {}) });
     const prompt = sender ? `[from ${sender.name}] ${body}` : body;
     return new Promise((resolve) => {
@@ -468,8 +480,7 @@ export class Hub {
       options: {
         ...opts,
         cwd: chat.cwd,
-        permissionMode: chat.permissionMode ?? "default",
-        allowDangerouslySkipPermissions: true, // 세션 중에 bypassPermissions 로 바꾸려면 시작 때부터 켜 있어야 한다
+        permissionMode: safeMode(chat.permissionMode),
         env: envFor(account),
         resume: chat.sessionId ?? undefined,
         settingSources: ["user", "project", "local"],
@@ -497,6 +508,15 @@ export class Hub {
       if (!r?.answers) return { behavior: "deny", message: "사용자가 질문에 답하지 않았다." };
       return { behavior: "allow", updatedInput: { ...input, answers: r.answers } };
     }
+    // 플랜 끝: 화면이 고른 구현 모드로 채팅과 세션의 권한 모드를 바꾸며 허용한다.
+    if (toolName === "ExitPlanMode") {
+      const r = await this.ask(chat.id, { toolName, input });
+      if (!r?.allow) return { behavior: "deny", message: "사용자가 계획을 더 다듬기를 원한다." };
+      const mode = safeMode(r.mode ?? "default");
+      chat.permissionMode = mode;
+      this.changed(chat);
+      return { behavior: "allow", updatedInput: input, updatedPermissions: [{ type: "setMode", mode, destination: "session" }] };
+    }
     const { allow, always } = await this.ask(chat.id, { toolName, input, canAlways: !!suggestions?.length });
     if (!allow) return { behavior: "deny", message: "사용자가 거부했다." };
     return { behavior: "allow", updatedInput: input, ...(always && suggestions ? { updatedPermissions: suggestions } : {}) };
@@ -523,7 +543,7 @@ export class Hub {
       }
       if (rt.q === q) this.ended(chat, "세션이 끝났다");
     } catch (e) {
-      if (rt.q === q) this.ended(chat, `세션 오류: ${e instanceof Error ? e.message : String(e)}`);
+      if (rt.q === q) this.ended(chat, `세션 오류: ${errMsg(e)}`);
     }
   }
 
@@ -560,7 +580,7 @@ export class Hub {
   toolResult(chat: Chat, b: { tool_use_id: string; content?: unknown; is_error?: boolean }) {
     const blocks = Array.isArray(b.content) ? (b.content as { type: string; text?: string; source?: { type: string; media_type: string; data: string } }[]) : [];
     const texts = typeof b.content === "string" ? [b.content] : blocks.flatMap((x) => (x.type === "text" && x.text ? [x.text] : []));
-    const images = blocks.flatMap((x) => (x.type === "image" && x.source?.type === "base64" ? [this.saveImage(Buffer.from(x.source.data, "base64"), x.source.media_type)] : [])).filter(Boolean);
+    const images = this.saveImages(blocks.flatMap((x) => (x.type === "image" && x.source?.type === "base64" ? [[x.source.data, x.source.media_type] as [string, string]] : [])));
     const card = [...chat.messages].reverse().find((x) => x.tool?.id === b.tool_use_id);
     if (card?.tool) {
       card.tool.result = { text: texts.join("\n").slice(0, 4000), isError: !!b.is_error, ...(images.length ? { images } : {}) };
@@ -759,7 +779,7 @@ export class Hub {
         for (const [label, w] of rows) if (w && w.utilization != null) windows.push({ label, pct: w.utilization, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null });
         return { name: a.name, plan, windows };
       } catch (e) {
-        return { name: a.name, error: e instanceof Error ? e.message : String(e) };
+        return { name: a.name, error: errMsg(e) };
       }
     };
     return Promise.all(this.accounts.map(one));

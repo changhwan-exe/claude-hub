@@ -1,8 +1,8 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, protocol } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, protocol, Tray, Menu, nativeImage } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { Hub, MODELS, EFFORTS, ACCOUNTS } from "./hub.ts";
+import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg } from "./hub.ts";
 import { ArtifactFiles, ImageFiles, mimeOf } from "./store.ts";
 import type { Api, Ask, AskReply, AskRequest, Chat, Events } from "./types.ts";
 
@@ -23,15 +23,36 @@ const ARTIFACT_CSP = [
 ].join("; ");
 
 let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false; // false 면 창 닫기는 트레이로 숨기기
+// shortcut: 임시 단색 아이콘, 앱 아이콘 생기면 교체
+const TRAY_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGO4WR7+nxLMMGrAqAGjBgwXAwBbv6YfPBdm3gAAAABJRU5ErkJggg==";
+const showWin = () => (win?.show(), win?.focus());
+if (!app.requestSingleInstanceLock()) app.exit(0); // quit 은 whenReady 가 돌 수 있어 두 번째 앱이 chats.json 을 건드릴 수 있다
+app.on("second-instance", showWin);
+app.on("before-quit", () => (quitting = true));
 const asks = new Map<string, { req: Ask; resolve: (reply: AskReply) => void }>(); // 권한 질문 id → {req, resolve}
 const emit = (event: keyof Events, data: Events[keyof Events]) => win?.webContents.send(event, data);
 // 화면이 부르는 채널. 이름·인자·결과가 types.ts 의 Api 와 어긋나면 컴파일 오류가 난다.
+// 파일이 있으면 JSON 으로 읽고, 없으면 fallback.
+const readJson = <T>(file: string, fallback: T): T => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback);
+// 링크는 앱 창이 아니라 기본 브라우저로 연다. file:// 등은 프로그램 실행이 될 수 있어 http(s) 만.
+const openWeb = (url: string) => /^https?:\/\//i.test(url) && shell.openExternal(url);
+// 창 안에서 새 창·이동을 막는다. stay(url) 인 주소만 그 창에서 열리고, 나머지는 기본 브라우저로 보낸다.
+const lockNav = (w: BrowserWindow, stay: (url: string) => boolean = () => false) => {
+  w.webContents.setWindowOpenHandler(({ url }) => (stay(url) || openWeb(url), { action: "deny" }));
+  w.webContents.on("will-navigate", (e, url) => {
+    if (stay(url)) return;
+    e.preventDefault();
+    openWeb(url);
+  });
+};
 const handle = <K extends keyof Api>(name: K, fn: (...args: Parameters<Api[K]>) => ReturnType<Api[K]> | Promise<ReturnType<Api[K]>>) =>
   ipcMain.handle(name, (_, ...args) => fn(...(args as Parameters<Api[K]>)));
 
 app.whenReady().then(() => {
   const file = path.join(app.getPath("userData"), "chats.json");
-  const chats: Chat[] = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
+  const chats = readJson<Chat[]>(file, []);
   // 임시 파일에 쓰고 이름을 바꿔서, 쓰다가 꺼져도 chats.json 이 깨지지 않게 한다.
   const save = (all: Chat[]) => {
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(all));
@@ -43,15 +64,16 @@ app.whenReady().then(() => {
       const full: Ask = { id, chatId, ...req };
       asks.set(id, { req: full, resolve });
       emit("ask", full);
+      if (win && !win.isVisible()) tray?.displayBalloon({ title: "Claude Hub", content: "권한 질문이 있습니다" });
     });
   const logFile = path.join(app.getPath("userData"), "limits.log");
   const log = (entry: unknown) => fs.appendFile(logFile, `${JSON.stringify(entry)}\n`, () => {});
   const orderFile = path.join(app.getPath("userData"), "order.json");
-  const order: string[] = fs.existsSync(orderFile) ? JSON.parse(fs.readFileSync(orderFile, "utf8")) : [];
+  const order = readJson<string[]>(orderFile, []);
   const saveOrder = (names: string[]) => fs.writeFileSync(orderFile, JSON.stringify(names));
   // 앱에서 추가한 계정은 코드의 ACCOUNTS 뒤에 붙는다.
   const accountsFile = path.join(app.getPath("userData"), "accounts.json");
-  const added: { name: string; dir: string }[] = fs.existsSync(accountsFile) ? JSON.parse(fs.readFileSync(accountsFile, "utf8")) : [];
+  const added = readJson<{ name: string; dir: string }[]>(accountsFile, []);
   const saveAccounts = (list: { name: string; dir: string }[]) => fs.writeFileSync(accountsFile, JSON.stringify(list));
   const artifacts = new ArtifactFiles(path.join(app.getPath("userData"), "artifacts"));
   const images = new ImageFiles(path.join(app.getPath("userData"), "images"));
@@ -78,7 +100,7 @@ app.whenReady().then(() => {
       hub.addAccount(name, dir);
       return {};
     } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) };
+      return { error: errMsg(e) };
     }
   });
   handle("loginAccount", (name) => hub.loginAccount(name));
@@ -110,13 +132,16 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
   });
   win.removeMenu();
-  // 답변 속 링크는 앱 창이 아니라 기본 브라우저로 연다. file:// 등은 프로그램 실행이 될 수 있어 http(s) 만.
-  const openWeb = (url: string) => /^https?:\/\//i.test(url) && shell.openExternal(url);
-  win.webContents.setWindowOpenHandler(({ url }) => (openWeb(url), { action: "deny" }));
-  win.webContents.on("will-navigate", (e, url) => {
+  lockNav(win); // 답변 속 링크는 기본 브라우저로
+  win.on("close", (e) => {
+    if (quitting) return;
     e.preventDefault();
-    openWeb(url);
+    win?.hide();
   });
+  tray = new Tray(nativeImage.createFromDataURL(TRAY_ICON));
+  tray.setToolTip("Claude Hub");
+  tray.on("click", showWin);
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: "열기", click: showWin }, { label: "종료", click: () => ((quitting = true), app.quit()) }]));
   win.loadFile("index.html");
 });
 
@@ -126,13 +151,7 @@ function openClaudeWeb(url: string) {
   const w = new BrowserWindow({ width: 1100, height: 800, title: "Claude", webPreferences: { partition: "persist:claude-web" } });
   w.removeMenu();
   const stay = (u: string) => new URL(u).hostname.endsWith("claude.ai") || new URL(u).hostname.endsWith("anthropic.com");
-  const outside = (u: string) => /^https?:\/\//i.test(u) && shell.openExternal(u); // file: 같은 건 열지 않는다
-  w.webContents.setWindowOpenHandler(({ url: u }) => (stay(u) || outside(u), { action: "deny" }));
-  w.webContents.on("will-navigate", (e, u) => {
-    if (stay(u)) return;
-    e.preventDefault();
-    outside(u);
-  });
+  lockNav(w, stay);
   w.loadURL(url);
 }
 
