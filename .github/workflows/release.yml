@@ -1,0 +1,31 @@
+name: Release
+
+# v* 태그를 올리면 검사 → 빌드 → GitHub 릴리스. 태그에 '-'(예: v0.1.0-beta.1)가 있으면 프리릴리스.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: 태그와 package.json 버전이 같은지 확인
+        shell: bash
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: GitHub 릴리스 만들기
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # shortcut: 소스만 릴리스한다. 설치 파일이 필요해지면 electron-builder 를 붙인다.
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --title "$GITHUB_REF_NAME" $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
