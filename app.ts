@@ -22,6 +22,7 @@ interface Els {
   stop: HTMLButtonElement;
   title: HTMLInputElement;
   search: HTMLInputElement;
+  findq: HTMLInputElement;
   addName: HTMLInputElement;
   addDir: HTMLInputElement;
   input: HTMLTextAreaElement;
@@ -634,6 +635,7 @@ function select(id: string | null) {
   if (id !== S.cur) {
     if (S.cur) $("input").value.trim() ? drafts.set(S.cur, $("input").value) : drafts.delete(S.cur);
     $("input").value = (id && drafts.get(id)) || "";
+    $("findbar").hidden = true;
     if (S.attach.length) {
       S.attach = []; // 다른 채팅으로 첨부가 딸려 가지 않게
       renderAttach();
@@ -721,11 +723,51 @@ $("search").onkeydown = (e) => {
   }
 };
 
+// ---- 이 채팅에서 찾기(Ctrl+F). 찾은 곳을 선택하고 그 자리로 스크롤한다 ----
+// window.find 는 비표준이지만 Chromium(Electron)에서 동작한다. 문서 전체(사이드바, 찾기 칸 자신)를 훑어서 대화 안에 걸릴 때까지 넘긴다.
+const winFind = (q: string, back: boolean) => (window as unknown as { find(q: string, cs: boolean, back: boolean, wrap: boolean): boolean }).find(q, false, back, true);
+function findIn(back = false) {
+  const q = $("findq").value;
+  $("findn").textContent = "";
+  if (!q) return;
+  for (let i = 0; i < 300; i++) {
+    if (!winFind(q, back)) break;
+    const n = getSelection()?.anchorNode;
+    if (n && $("msgs").contains(n)) return void n.parentElement?.scrollIntoView({ block: "center" });
+  }
+  getSelection()?.removeAllRanges();
+  $("findn").textContent = "없음";
+}
+function openFind() {
+  if (!S.cur) return;
+  $("findbar").hidden = false;
+  $("findq").focus();
+  $("findq").select();
+}
+function closeFind() {
+  $("findbar").hidden = true;
+  getSelection()?.removeAllRanges();
+}
+$("findq").oninput = () => {
+  getSelection()?.collapse($("msgs"), 0); // 글자를 바꾸면 처음부터 다시 찾는다
+  findIn();
+};
+$("findq").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.isComposing) findIn(e.shiftKey);
+  if (e.key === "Escape") (closeFind(), $("input").focus());
+};
+$("findNext").onclick = () => findIn();
+$("findPrev").onclick = () => findIn(true);
+$("findClose").onclick = closeFind;
+
 // 단축키: Ctrl+K 검색, Ctrl+N 이 폴더에 새 채팅, Ctrl+Shift+N 폴더 골라 새 채팅, Alt+↑↓ 목록의 이전·다음 채팅.
 document.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   const k = e.key.toLowerCase();
-  if (e.ctrlKey && !e.altKey && k === "k") {
+  if (e.ctrlKey && !e.altKey && k === "f") {
+    e.preventDefault();
+    openFind();
+  } else if (e.ctrlKey && !e.altKey && k === "k") {
     e.preventDefault();
     $("search").focus();
     $("search").select();

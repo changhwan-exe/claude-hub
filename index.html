@@ -253,6 +253,11 @@
   #toBottom { align-self: center; height: 36px; margin: -44px 0 8px; padding: 0 16px; font-size: 14px; border-radius: 999px; background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / .3); position: relative; z-index: 3; }
   #toast { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); max-width: min(640px, 80vw); max-height: 40vh; overflow: auto; z-index: 20; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; font-size: 15px; white-space: pre-wrap; box-shadow: 0 8px 28px rgb(0 0 0 / .4); cursor: pointer; }
   #toast.bad { border-color: var(--warn); }
+  #findbar { display: flex; gap: 6px; align-items: center; padding: 6px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #findbar input { flex: 0 1 320px; font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+  #findbar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #findbar button { padding: 2px 10px; }
+  #findn { color: var(--dim); font-size: 14px; min-width: 3em; }
   #toBottom.ask { background: var(--warn); border-color: var(--warn); color: var(--on-warn); font-weight: 700; }
 </style>
 </head>
@@ -272,12 +277,13 @@
   </aside>
   <main>
     <div id="empty"><p>왼쪽에서 채팅을 고르거나 새로 만드세요.</p>
-      <dl class="keys"><dt>Ctrl+Shift+N</dt><dd>폴더 골라 새 채팅</dd><dt>Ctrl+N</dt><dd>보던 폴더에 새 채팅</dd><dt>Ctrl+K</dt><dd>채팅 검색</dd><dt>Alt+↑ / ↓</dt><dd>이전·다음 채팅</dd><dt>Shift+Tab</dt><dd>권한 모드 바꾸기 (입력창)</dd><dt>/</dt><dd>명령 목록 (입력창)</dd><dt>↑</dt><dd>마지막 보낸 글 (빈 입력창)</dd><dt>Ctrl+= / Ctrl+-</dt><dd>글자 크게·작게 (Ctrl+0 원래대로)</dd></dl></div>
+      <dl class="keys"><dt>Ctrl+Shift+N</dt><dd>폴더 골라 새 채팅</dd><dt>Ctrl+N</dt><dd>보던 폴더에 새 채팅</dd><dt>Ctrl+K</dt><dd>채팅 검색</dd><dt>Ctrl+F</dt><dd>이 채팅에서 찾기</dd><dt>Alt+↑ / ↓</dt><dd>이전·다음 채팅</dd><dt>Shift+Tab</dt><dd>권한 모드 바꾸기 (입력창)</dd><dt>/</dt><dd>명령 목록 (입력창)</dd><dt>↑</dt><dd>마지막 보낸 글 (빈 입력창)</dd><dt>Ctrl+= / Ctrl+-</dt><dd>글자 크게·작게 (Ctrl+0 원래대로)</dd></dl></div>
     <header hidden>
       <div class="hrow"><input id="title" aria-label="채팅 제목 (고쳐 쓸 수 있음)" maxlength="80" spellcheck="false"><button id="newHere" title="이 폴더에서 새 채팅 시작 (Ctrl+N)">+ 새 채팅</button><button id="del">삭제</button></div>
       <div class="hrow"><span class="meta" id="meta"></span>
         <select id="acct" aria-label="이 채팅의 계정" title="이 채팅이 쓸 계정. 자동은 한도에 걸리면 다음 계정으로 옮기고, 고정은 그 계정만 써서 한도가 풀릴 때까지 기다립니다"></select><select id="model" aria-label="모델"></select><select id="effort" aria-label="노력"></select><select id="perm" aria-label="권한 모드" title="도구 사용 권한. 입력창에서 Shift+Tab 으로 바꿉니다"></select></div>
     </header>
+    <div id="findbar" role="search" hidden><input id="findq" type="text" placeholder="이 채팅에서 찾기" aria-label="이 채팅에서 찾기 (Enter 다음, Shift+Enter 이전, Esc 닫기)" spellcheck="false"><span id="findn" role="status"></span><button id="findPrev" type="button" aria-label="이전 찾기" title="이전 (Shift+Enter)">↑</button><button id="findNext" type="button" aria-label="다음 찾기" title="다음 (Enter)">↓</button><button id="findClose" type="button" aria-label="찾기 닫기" title="닫기 (Esc)">✕</button></div>
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
     <button id="toBottom" type="button" hidden></button>
