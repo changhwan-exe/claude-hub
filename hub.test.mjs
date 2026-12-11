@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Hub, accountId, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.mjs";
+import { Hub, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
 
@@ -256,4 +256,19 @@ test("usage maps plan windows per account and reports a failing account as {erro
     { name: "a1", plan: "pro", windows: [{ label: "5시간", pct: 13, resetsAt: Date.parse("2026-01-01T00:00:00Z") }] },
     { name: "a2", error: "boom" },
   ]);
+});
+
+test("accountPlan: plan name from the account folder, Max shows its multiplier", () => {
+  const plan = (o) => {
+    const dir = tmp();
+    if (o) fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: o }));
+    return accountPlan(dir);
+  };
+  assert.equal(plan(null), null); // 로그인 전
+  assert.equal(plan({ organizationType: "claude_pro" }), "Pro");
+  assert.equal(plan({ organizationType: "claude_free" }), "Free");
+  assert.equal(plan({ organizationType: "claude_max", organizationRateLimitTier: "default_claude_max_5x" }), "Max ×5");
+  assert.equal(plan({ organizationType: "claude_max", userRateLimitTier: "default_claude_max_20x" }), "Max ×20");
+  assert.equal(plan({ organizationType: "claude_max" }), "Max");
+  assert.equal(plan({ organizationType: "claude_team" }), "Team");
 });

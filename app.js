@@ -71,31 +71,65 @@ function renderList() {
     .join("");
 }
 
-const hhmm = (ms) => new Date(ms).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// 초기화 시각을 "오늘 14:45" / "내일 09:00" / "12/18 09:00" 로.
+function when(ms) {
+  const day = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
+  const d = new Date(ms);
+  return `${day === 0 ? "오늘" : day === 1 ? "내일" : `${d.getMonth() + 1}/${d.getDate()}`} ${clock(ms)}`;
+}
 
-// 계정 한 줄 아래의 사용량 막대: 창마다(5시간·7일…) 사용 %와 풀리는 시각.
+// 계정 카드 안의 사용량: 한도 창(5시간·7일…)마다 사용 %, 막대, 초기화 시각. 창이 둘이면 나란히.
 function usageHtml(name) {
   const u = S.usage.get(name);
-  if (!u) return `<div class="use hint">${S.usageLoading ? "사용량 확인 중…" : ""}</div>`;
-  if (u.error) return `<div class="use hint" title="${esc(u.error)}">사용량을 못 가져옴</div>`;
-  if (!u.windows.length) return `<div class="use hint">플랜 한도 정보 없음 (API 키 계정 등)</div>`;
-  return `<div class="use">${u.windows
+  if (!u) return `<p class="uhint">${S.usageLoading ? "사용량 확인 중…" : ""}</p>`;
+  if (u.error) return `<p class="uhint" title="${esc(u.error)}">사용량을 가져오지 못했어요</p>`;
+  if (!u.windows.length) return `<p class="uhint">플랜 한도 정보가 없어요 (API 키 계정 등)</p>`;
+  return `<div class="uws">${u.windows
     .map((w) => {
       const pct = Math.round(w.pct);
-      return `<div class="win" title="${w.resetsAt ? `${hhmm(w.resetsAt)} 에 초기화` : ""}"><span>${esc(w.label)}</span>
-        <span class="bar" role="meter" aria-label="${esc(w.label)} 사용량" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i class="${pct >= 80 ? "hot" : ""}" style="width:${Math.min(pct, 100)}%"></i></span><span class="pct">${pct}%</span></div>`;
+      return `<div class="uw"><div class="uh"><span>${esc(w.label)}</span><b class="${pct >= 80 ? "hot" : ""}">${pct}%</b></div>
+        <span class="bar" role="meter" aria-label="${esc(w.label)} 사용량" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i class="${pct >= 80 ? "hot" : ""}" style="width:${Math.min(pct, 100)}%"></i></span>
+        ${w.resetsAt ? `<div class="rs">${when(w.resetsAt)} 초기화</div>` : ""}</div>`;
     })
     .join("")}</div>`;
 }
 
+// 사이드바의 메인 계정 한 줄: ID, 플랜(한도에 걸렸으면 표시). 사용량은 펼쳤을 때만 보인다.
+function renderMainAccount() {
+  const m = S.accounts[0];
+  if (!m) return ($("accMain").textContent = "계정 없음");
+  $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${m.limitedUntil ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
+}
+
+const togglePop = (open) => {
+  $("accPop").hidden = !open;
+  $("accMain").setAttribute("aria-expanded", String(open));
+};
+$("accMain").onclick = () => togglePop($("accPop").hidden);
+document.addEventListener("click", (e) => $("accounts").contains(e.target) || togglePop(false));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("accPop").hidden) (togglePop(false), $("accMain").focus());
+});
+
+$("theme").value = localStorage.getItem("theme") || "claude";
+$("theme").onchange = (e) => {
+  document.documentElement.dataset.theme = e.target.value;
+  localStorage.setItem("theme", e.target.value);
+};
+
 function renderAccounts() {
+  renderMainAccount();
   $("refreshUse").disabled = S.usageLoading;
   $("accList").innerHTML = S.accounts
     .map((a, i) => {
-      const st = a.limitedUntil ? `한도 · ${new Date(a.limitedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} 풀림` : "사용 가능";
-      const rank = i === 0 ? '<span class="main">메인</span>' : `<button data-up="${i}" aria-label="${esc(a.id)} 우선순위 올리기" title="우선순위 올리기">↑</button>`;
-      const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}" title="이 계정으로 로그인 (브라우저가 열립니다)">로그인</button>`;
-      return `<div class="acc">${rank}<span class="id" title="${esc(a.id)}">${esc(a.id)}</span><span class="st ${a.limitedUntil ? "limited" : ""}">${st}</span>${login}</div>${usageHtml(a.name)}`;
+      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${clock(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
+      const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}">로그인</button>`;
+      const toMain = i === 0 ? "" : `<button data-main="${esc(a.name)}" title="이 계정을 먼저 쓰도록 메인으로 지정">메인으로</button>`;
+      return `<div class="acard ${i === 0 ? "ismain" : ""}">
+        <div class="ah">${i === 0 ? '<span class="lab">메인</span>' : ""}<span class="id" title="${esc(a.id)}">${esc(a.id)}</span>${a.plan ? `<span class="plan">${esc(a.plan)}</span>` : ""}</div>
+        <div class="as">${st}<span class="acts">${login}${toMain}</span></div>
+        ${usageHtml(a.name)}</div>`;
     })
     .join("");
 }
@@ -142,12 +176,13 @@ function questionHtml(a) {
         )
         .join("");
       return `<fieldset data-qid="${a.id}" data-qi="${qi}"><legend><span class="chip">${esc(q.header)}</span> ${esc(q.question)}</legend>${opts}
-        <label class="opt"><input type="${type}" name="${name}" data-otheron ${p?.otherOn ? "checked" : ""}>
-          <span><b>기타</b><input type="text" data-other aria-label="직접 입력" placeholder="직접 입력" value="${esc(p?.other ?? "")}"></span></label></fieldset>`;
+        <label class="opt other"><input type="${type}" name="${name}" data-otheron ${p?.otherOn ? "checked" : ""}>
+          <b>기타</b><input type="text" data-other aria-label="직접 입력" placeholder="직접 입력" value="${esc(p?.other ?? "")}"></label></fieldset>`;
     })
     .join("");
+  const ready = !!qAnswers(a);
   return `<div class="ask q" role="group" aria-label="질문">${qs}
-    <div class="row"><button data-qsubmit="${a.id}" ${qAnswers(a) ? "" : "disabled"}>답변 보내기</button><button data-qskip="${a.id}">건너뛰기</button></div></div>`;
+    <div class="row"><button data-qsubmit="${a.id}" ${ready ? "" : "disabled"}>답변 보내기</button><button data-qskip="${a.id}">건너뛰기</button><span class="hint" data-qhint ${ready ? "hidden" : ""}>모든 질문에 답하면 보낼 수 있어요</span></div></div>`;
 }
 
 function toolAskHtml(a) {
@@ -207,20 +242,16 @@ $("list").onkeydown = (e) => {
 
 $("refreshUse").onclick = loadUsage;
 $("accList").onclick = (e) => {
-  const { up, login } = e.target.dataset;
+  const { main, login } = e.target.dataset;
   if (login) {
     e.target.disabled = true;
     e.target.textContent = "브라우저에서 승인하세요…";
     hub.call("loginAccount", login).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
   }
-  if (up) {
-    const names = S.accounts.map((a) => a.name);
-    const i = +up;
-    [names[i - 1], names[i]] = [names[i], names[i - 1]];
-    hub.call("setOrder", names);
-  }
+  if (main) hub.call("setOrder", [main, ...S.accounts.map((a) => a.name).filter((n) => n !== main)]);
 };
 $("addAcc").onclick = () => {
+  togglePop(false);
   $("addErr").hidden = true;
   $("addForm").reset();
   $("addDlg").showModal();
@@ -296,6 +327,7 @@ async function connect(server) {
 }
 
 $("openSettings").onclick = () => {
+  togglePop(false);
   $("mcpOut").hidden = true;
   $("settings").showModal();
   loadMcp();
@@ -319,7 +351,9 @@ const qpick = (e) => {
     otherOn: fs.querySelector("[data-otheron]").checked,
     other: other.value,
   };
-  fs.closest(".ask").querySelector("[data-qsubmit]").disabled = !qAnswers(S.asks.get(id));
+  const ready = !!qAnswers(S.asks.get(id));
+  fs.closest(".ask").querySelector("[data-qsubmit]").disabled = !ready;
+  fs.closest(".ask").querySelector("[data-qhint]").hidden = ready;
 };
 $("msgs").onchange = qpick;
 $("msgs").oninput = qpick;

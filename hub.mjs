@@ -15,12 +15,24 @@ export function cliPath() {
 }
 
 // 계정 폴더에 로그인된 계정의 ID(이메일). 로그인 전이면 null.
-export function accountId(dir) {
+const oauthOf = (dir) => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount?.emailAddress ?? null;
+    return JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount ?? null;
   } catch {
     return null;
   }
+};
+export const accountId = (dir) => oauthOf(dir)?.emailAddress ?? null;
+
+// 플랜 이름: "Free", "Pro", "Max ×5"(요금제 등급 문자열의 숫자 + x), "Team"... 로그인 전이면 null.
+// shortcut: 모르는 플랜 이름은 organizationType 을 그대로 대문자화해 보여 준다. 새 플랜이 나오면 아래 표에 한 줄 추가.
+export function accountPlan(dir) {
+  const o = oauthOf(dir);
+  const type = String(o?.organizationType ?? "").replace(/^claude_/, "");
+  if (!type) return null;
+  const name = { free: "Free", pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise" }[type] ?? type[0].toUpperCase() + type.slice(1);
+  const x = type === "max" ? /(\d+)x/i.exec(o.userRateLimitTier ?? o.organizationRateLimitTier ?? "")?.[1] : null;
+  return x ? `${name} ×${x}` : name;
 }
 const label = (a) => a.id ?? a.name;
 
@@ -165,14 +177,14 @@ export class Hub {
   constructor({ chats = [], save = () => {}, emit = () => {}, ask, run = query, accounts = ACCOUNTS, log = () => {}, order = [], saveOrder = () => {}, saveAccounts = () => {} }) {
     Object.assign(this, { chats, save, emit, ask, run, log, saveOrder, saveAccounts });
     const rank = (a) => (order.includes(a.name) ? order.indexOf(a.name) : order.length);
-    this.accounts = accounts.map((a) => ({ ...a, id: accountId(a.dir) })).sort((a, b) => rank(a) - rank(b));
+    this.accounts = accounts.map((a) => ({ ...a, id: accountId(a.dir), plan: accountPlan(a.dir) })).sort((a, b) => rank(a) - rank(b));
     this.limitedUntil = {}; // 계정 이름 → 풀리는 시각(ms)
     this.rt = new Map(); // 채팅 id → 실행 상태(저장 안 함)
     this.waiting = new Map(); // 채팅 id → 그 채팅이 결과를 기다리는 상대 채팅 id
   }
 
   accountStatus(now = Date.now()) {
-    return this.accounts.map((a) => ({ name: a.name, id: label(a), loggedIn: !!a.id, limitedUntil: this.limitedUntil[a.name] > now ? this.limitedUntil[a.name] : null }));
+    return this.accounts.map((a) => ({ name: a.name, id: label(a), plan: a.plan, loggedIn: !!a.id, limitedUntil: this.limitedUntil[a.name] > now ? this.limitedUntil[a.name] : null }));
   }
 
   // 계정 우선순위를 바꾼다. 첫째가 메인. 진행 중인 채팅은 다음 메시지부터 따라간다.
@@ -185,6 +197,27 @@ export class Hub {
   // 우선순위대로 보고 한도 안 걸린 첫 계정.
   pickAccount(now = Date.now()) {
     return this.accounts.find((a) => !(this.limitedUntil[a.name] > now)) ?? null;
+  }
+
+  // 이 채팅이 쓸 계정: 고정한 계정이 쓸 수 있으면 그 계정, 한도에 걸렸거나 고정이 없으면 우선순위 자동 선택.
+  pickFor(chat, now = Date.now()) {
+    const pinned = chat.pin && this.accounts.find((a) => a.name === chat.pin);
+    return pinned && !(this.limitedUntil[pinned.name] > now) ? pinned : this.pickAccount(now);
+  }
+
+  // 채팅의 계정을 고정한다(""/null 이면 자동). 다음 메시지부터 적용된다.
+  setAccount(chatId, name) {
+    const chat = this.find(chatId);
+    if (!chat) return;
+    chat.pin = this.accounts.some((a) => a.name === name) ? name : null;
+    this.changed(chat);
+  }
+
+  rename(chatId, title) {
+    const chat = this.find(chatId);
+    if (!chat) return;
+    chat.title = String(title ?? "").trim().slice(0, 80);
+    this.changed(chat);
   }
 
   // 채팅의 모델·노력 설정. 다음 메시지부터 적용된다.
@@ -206,8 +239,9 @@ export class Hub {
     return name;
   }
 
-  create({ name, cwd }) {
-    const chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model: "auto", effort: "", messages: [] };
+  // model·effort 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
+  create({ name, cwd, model = "auto", effort = "" }) {
+    const chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin: null, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, messages: [] };
     this.chats.push(chat);
     this.changed(chat);
     return chat;
@@ -236,6 +270,8 @@ export class Hub {
     const chat = this.find(chatId);
     if (!chat) return Promise.reject(new Error(`no chat ${chatId}`));
     const sender = from && this.find(from);
+    // 제목을 안 정했으면 첫 메시지 첫 줄로.
+    if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
     this.note(chat, { role: "user", text: body, from: sender?.name ?? null });
     const prompt = sender ? `[from ${sender.name}] ${body}` : body;
     return new Promise((resolve) => {
@@ -261,7 +297,7 @@ export class Hub {
     const rt = this.runtime(chat);
     if (rt.current || !rt.queue.length) return;
     // 매 차례 우선순위가 가장 높은 쓸 수 있는 계정으로: 한도에 걸렸으면 다음 계정으로, 메인이 풀리면 메인으로 돌아온다.
-    const best = this.pickAccount();
+    const best = this.pickFor(chat);
     if (!best) return this.retryLater(chat);
     if (best.name !== chat.account) this.moveTo(chat, best);
     // 모델·노력이 바뀌었으면 같은 대화를 새 설정으로 다시 띄운다.
@@ -392,7 +428,7 @@ export class Hub {
       rt.limited = null;
       this.emit("accounts", this.accountStatus());
       if (item) rt.queue.unshift({ prompt: CONTINUE, resolve: item.resolve });
-      const next = this.pickAccount();
+      const next = this.pickFor(chat);
       if (next) this.moveTo(chat, next);
       else {
         rt.q?.close();
@@ -414,7 +450,7 @@ export class Hub {
           text(
             this.chats
               .filter((c) => c.id !== chat.id)
-              .map((c) => `${c.name} | id ${c.id} | ${c.cwd} | ${this.rt.get(c.id)?.current ? "busy" : "idle"}`)
+              .map((c) => `${c.name}${c.title ? ` (${c.title})` : ""} | id ${c.id} | ${c.cwd} | ${this.rt.get(c.id)?.current ? "busy" : "idle"}`)
               .join("\n") || "(다른 채팅 없음)",
           ),
         ),
@@ -522,7 +558,7 @@ export class Hub {
     if (this.accounts.some((a) => a.name === name)) throw new Error(`"${name}" 계정이 이미 있다.`);
     dir = path.resolve(dir?.trim() || path.join(os.homedir(), `.claude-${name}`));
     if (this.accounts.some((a) => path.resolve(a.dir).toLowerCase() === dir.toLowerCase())) throw new Error("이미 등록된 폴더다.");
-    this.accounts.push({ name, dir, id: accountId(dir), added: true });
+    this.accounts.push({ name, dir, id: accountId(dir), plan: accountPlan(dir), added: true });
     this.saveAccounts(this.accounts.filter((a) => a.added).map(({ name, dir }) => ({ name, dir })));
     this.emit("accounts", this.accountStatus());
   }
@@ -533,6 +569,7 @@ export class Hub {
     fs.mkdirSync(account.dir, { recursive: true });
     const r = await this.runCli(account, ["auth", "login"], cli);
     account.id = accountId(account.dir);
+    account.plan = accountPlan(account.dir);
     this.emit("accounts", this.accountStatus());
     return r;
   }

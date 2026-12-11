@@ -5,24 +5,44 @@
 <!-- 답변 마크다운에 섞인 스크립트가 돌지 않게: 이 창의 스크립트는 파일에서만 -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <title>Claude Hub</title>
+<script src="theme.js"></script>
 <style>
+  /* 색은 모두 변수. 테마는 html 의 data-theme 로 고른다(기본 = claude). */
   :root {
     --bg: #1b1b1a; --panel: #232322; --line: #34332f; --text: #ecebe6; --dim: #9a988f;
     --accent: #d97757; --user: #2f2e2a; --ok: #7fb069; --warn: #e0a458;
+    --hover: #2c2b28; --sel: #34332f; --code: #121211; --chip: #34332f; --on-accent: #1b1b1a; --on-warn: #1b1b1a; --backdrop: rgb(0 0 0 / .5);
+    color-scheme: dark;
     font: 16px/1.6 "Segoe UI", "Malgun Gothic", sans-serif;
+  }
+  :root[data-theme="calm"] {
+    --bg: #16171a; --panel: #1b1c20; --line: #2d2f35; --text: #eceef2; --dim: #9aa0ab;
+    --accent: #ee8b5f; --user: #272a31; --ok: #6fcf97; --warn: #f2b45a;
+    --hover: #252830; --sel: #252830; --code: #101114; --chip: #2d3038; --on-accent: #1a1209; --on-warn: #1a1209;
+  }
+  :root[data-theme="paper"] {
+    --bg: #fbfaf7; --panel: #f3f1ea; --line: #dcd8cc; --text: #1f1e1b; --dim: #66635b;
+    --accent: #c4502a; --user: #ebe7dc; --ok: #3b7d3a; --warn: #a15f08;
+    --hover: #ebe8de; --sel: #ffffff; --code: #efece3; --chip: #e4e0d3; --on-accent: #ffffff; --on-warn: #ffffff; --backdrop: rgb(40 30 20 / .35);
+    color-scheme: light;
+  }
+  :root[data-theme="contrast"] {
+    --bg: #0c0d0f; --panel: #101114; --line: #2a2d34; --text: #f4f5f7; --dim: #8b909b;
+    --accent: #6ea8fe; --user: #1a1d24; --ok: #4ade80; --warn: #fbbf24;
+    --hover: #171a21; --sel: #171a21; --code: #08090b; --chip: #222630; --on-accent: #06101f; --on-warn: #1a1205;
   }
   * { box-sizing: border-box; }
   body { margin: 0; height: 100vh; display: grid; grid-template-columns: 340px 1fr; background: var(--bg); color: var(--text); }
   button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
-  button:hover { background: #2c2b28; }
+  button:hover { background: var(--hover); }
   button:focus-visible, textarea:focus-visible, .chat:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-  #new { margin: 14px; background: var(--accent); border-color: var(--accent); color: #1b1b1a; font-weight: 600; }
+  #new { margin: 14px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   #new:hover { filter: brightness(1.08); }
   #list { flex: 1; overflow-y: auto; padding: 0 8px; }
   .chat { padding: 8px 10px; border-radius: 8px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 0 6px; }
-  .chat:hover { background: #2c2b28; }
-  .chat.on { background: #34332f; }
+  .chat:hover { background: var(--hover); }
+  .chat.on { background: var(--sel); }
   .chat .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat.unread .name { color: var(--accent); }
   .chat .new { font-size: 12px; }
@@ -30,27 +50,42 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
-  #accounts { border-top: 1px solid var(--line); padding: 10px 14px 14px; font-size: 14px; overflow-y: auto; max-height: 55vh; }
-  #accounts h2 { font-size: 14px; color: var(--dim); font-weight: 600; margin: 0 0 6px; display: flex; align-items: center; justify-content: space-between; }
-  #accounts h2 button { padding: 0 8px; font-size: 14px; }
-  #openSettings { margin-top: 8px; width: 100%; font-size: 14px; }
-  .use { margin: 0 0 8px 2px; }
-  .use.hint { color: var(--dim); font-size: 13px; }
-  .win { display: grid; grid-template-columns: 5.5em 1fr 3em; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; }
-  .win .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
-  .win .bar i { display: block; height: 100%; background: var(--ok); }
-  .win .bar i.hot { background: var(--warn); }
-  .win .pct { text-align: right; }
-  .acc { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
-  #addAcc { margin-top: 6px; width: 100%; font-size: 12px; padding: 3px; color: var(--dim); }
-  .acc .id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  /* 사이드바에는 메인 계정 한 줄만(사용량은 안 보임). 누르면 모든 계정 창(#accPop)이 위로 열린다. */
+  #accounts { position: relative; border-top: 1px solid var(--line); padding: 8px; font-size: 15px; }
+  #accMain { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border-color: transparent; padding: 8px 10px; }
+  #accMain[aria-expanded="true"] { background: var(--sel); border-color: var(--line); }
+  #accMain .id { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  #accMain .caret { color: var(--dim); }
+  .lab { flex: none; color: var(--accent); font-weight: 700; font-size: 13px; }
+  .lim { flex: none; font-size: 13px; font-weight: 700; color: var(--warn); }
+  .plan { flex: none; font-size: 12px; font-weight: 700; padding: 0 8px; border-radius: 999px; background: var(--chip); color: var(--text); }
+  #accPop { position: absolute; left: 8px; bottom: calc(100% + 6px); width: 420px; max-height: 78vh; overflow-y: auto; z-index: 5; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px; box-shadow: 0 10px 32px rgb(0 0 0 / .45); }
+  #accPop .ph { display: flex; justify-content: space-between; align-items: center; font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+  #accPop .ph button { padding: 2px 10px; font-size: 14px; }
+  #accPop .foot { display: flex; gap: 8px; margin-top: 12px; }
+  #accPop .foot button { flex: 1; font-size: 14px; }
+  #accList { display: flex; flex-direction: column; gap: 10px; }
+  .acard { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel); }
+  .acard.ismain { border-color: var(--accent); }
+  .acard .ah { display: flex; align-items: center; gap: 8px; }
+  .acard .id { flex: 1; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .acard .as { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 10px; font-size: 14px; }
+  .stt { color: var(--ok); }
+  .stt.limited { color: var(--warn); font-weight: 600; }
+  .acts { display: flex; gap: 6px; }
+  .acts button { padding: 2px 10px; font-size: 13px; }
+  .uws { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .uw .uh { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--dim); }
+  .uw .uh b { font-size: 18px; font-weight: 700; color: var(--text); }
+  .uw .uh b.hot { color: var(--warn); }
+  .uw .bar { display: block; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0; }
+  .uw .bar i { display: block; height: 100%; background: var(--ok); }
+  .uw .bar i.hot { background: var(--warn); }
+  .uw .rs { font-size: 13px; color: var(--dim); }
+  .uhint { margin: 0; color: var(--dim); font-size: 14px; }
   dialog label { display: block; margin: 8px 0; font-size: 14px; color: var(--dim); }
   dialog input { display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
   dialog .err { color: var(--warn); }
-  .acc .st { flex: 1; color: var(--ok); white-space: nowrap; }
-  .acc .st.limited { color: var(--warn); }
-  .acc button { padding: 0 6px; font-size: 13px; color: var(--dim); }
-  .acc .main { color: var(--accent); font-weight: 600; font-size: 13px; }
   select { font: inherit; font-size: 14px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
   header { align-items: center; }
   main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -64,15 +99,19 @@
   .m .from { color: var(--accent); font-size: 14px; }
   .m.tool { color: var(--dim); font: 14px/1.4 Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .m.system { text-align: center; color: var(--warn); font-size: 14px; }
-  .m.assistant pre { background: #121211; padding: 10px; border-radius: 8px; overflow-x: auto; }
+  .m.assistant pre { background: var(--code); padding: 10px; border-radius: 8px; overflow-x: auto; }
   .m.assistant code { font-family: Consolas, monospace; font-size: 15px; }
   .m.assistant a { color: var(--accent); }
   .ask { max-width: 860px; margin: 0 auto 14px; border: 1px solid var(--warn); border-radius: 10px; padding: 10px 14px; }
   .ask fieldset { border: 0; padding: 0; margin: 0 0 12px; }
   .ask legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
-  .ask .chip { font-size: 13px; font-weight: 600; color: #1b1b1a; background: var(--warn); border-radius: 6px; padding: 1px 8px; margin-right: 6px; }
+  .ask .chip { font-size: 13px; font-weight: 600; color: var(--on-warn); background: var(--warn); border-radius: 6px; padding: 1px 8px; margin-right: 6px; }
   .ask .opt { display: flex; gap: 10px; align-items: flex-start; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; cursor: pointer; }
-  .ask .opt:hover, .ask .opt:has(input:checked) { background: #2c2b28; border-color: var(--accent); }
+  .ask .opt:hover, .ask .opt:has(input:checked) { background: var(--hover); border-color: var(--accent); }
+  .ask .opt.other { align-items: center; }
+  .ask .opt.other b { flex: none; }
+  .ask .opt.other input[type=text] { flex: 1; margin: 0; }
+  .ask .hint { align-self: center; color: var(--dim); font-size: 14px; }
   .ask .opt input[type=radio], .ask .opt input[type=checkbox] { margin-top: 6px; accent-color: var(--accent); }
   .ask .opt small { display: block; color: var(--dim); font-size: 14px; }
   .ask .opt input[type=text] { display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
@@ -84,7 +123,7 @@
   #empty { margin: auto; color: var(--dim); text-align: center; }
   [hidden] { display: none !important; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(560px, 90vw); }
-  dialog::backdrop { background: rgb(0 0 0 / .5); }
+  dialog::backdrop { background: var(--backdrop); }
   dialog h2 { margin: 0 0 4px; font-size: 18px; }
   dialog h3 { margin: 14px 0 4px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
   dialog .hint, .hint { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
@@ -103,7 +142,14 @@
   <aside>
     <button id="new">+ 새 채팅 (폴더 선택)</button>
     <nav id="list" aria-label="채팅 목록"></nav>
-    <section id="accounts" aria-label="계정 상태"><h2>계정 <button id="refreshUse" type="button" aria-label="사용량 새로고침" title="사용량 새로고침">↻</button></h2><div id="accList"></div><button id="addAcc">+ 계정 추가</button><button id="openSettings">⚙ 설정</button></section>
+    <section id="accounts" aria-label="계정 상태">
+      <div id="accPop" role="dialog" aria-label="모든 계정" hidden>
+        <div class="ph">모든 계정 <button id="refreshUse" type="button" aria-label="사용량 새로고침" title="사용량 새로고침">↻</button></div>
+        <div id="accList"></div>
+        <div class="foot"><button id="addAcc" type="button">+ 계정 추가</button><button id="openSettings" type="button">⚙ 설정</button></div>
+      </div>
+      <button id="accMain" type="button" aria-haspopup="dialog" aria-expanded="false" title="눌러서 모든 계정과 사용량 보기"></button>
+    </section>
   </aside>
   <main>
     <div id="empty">왼쪽에서 채팅을 고르거나 새로 만드세요.</div>
@@ -118,6 +164,9 @@
   </main>
   <dialog id="settings" aria-labelledby="setTitle">
     <h2 id="setTitle">설정</h2>
+    <h3>테마</h3>
+    <label for="theme" class="hint">색 구성을 고릅니다. 바로 적용되고 다음 실행에도 유지됩니다.</label>
+    <select id="theme"><option value="claude">기본 (따뜻한 다크)</option><option value="calm">차분한 다크</option><option value="paper">밝은 종이</option><option value="contrast">고대비</option></select>
     <h3>MCP 연결 <button id="mcpAll" type="button" disabled>모든 서버 연결</button></h3>
     <p class="hint">로그인은 계정마다 따로 저장돼서, 연결하면 로그인이 필요한 계정을 차례로 브라우저에서 승인합니다.</p>
     <div id="mcpTable"></div>
