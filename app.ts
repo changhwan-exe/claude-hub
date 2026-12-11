@@ -108,7 +108,7 @@ const questionsOf = (a: Ask) => a.input.questions as Question[];
 async function init() {
   const st = await hub.call("state");
   st.chats.forEach((c) => S.chats.set(c.id, c));
-  st.busy.forEach((id) => S.busy.add(id));
+  st.busy.forEach((id) => (S.busy.add(id), busySince.set(id, Date.now())));
   st.asks.forEach((a) => S.asks.set(a.id, a));
   S.accounts = st.accounts;
   $("model").innerHTML = optionsHtml(st.models.map((m) => [m.id, m.label]));
@@ -144,12 +144,14 @@ hub.on("removed", (id) => {
   if (S.cur === id) select(null);
   renderList();
 });
+const busySince = new Map<string, number>(); // 채팅 id → 작업을 시작한 시각(경과 시간 표시용)
 hub.on("busy", ({ id, busy }) => {
   busy ? S.busy.add(id) : S.busy.delete(id);
+  busy ? busySince.has(id) || busySince.set(id, Date.now()) : busySince.delete(id);
   // 끝났는데 그 채팅을 보고 있지 않으면 안 읽음. 한도로 곧바로 이어 시작하면(busy 다시 true) 취소.
   !busy && (id !== S.cur || !document.hasFocus()) ? S.unread.add(id) : S.unread.delete(id);
   renderList();
-  if (id === S.cur) renderComposer();
+  if (id === S.cur) renderComposer(), renderMsgs();
 });
 hub.on("accounts", (a) => {
   S.accounts = a;
@@ -420,7 +422,9 @@ function renderMsgs() {
   const typing = document.activeElement instanceof HTMLInputElement && box.contains(document.activeElement) && document.activeElement.matches("[data-other]") ? document.activeElement : null;
   const fs = typing?.closest<HTMLElement>("fieldset[data-qid]");
   const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const;
-  patch(box, [...c.messages.map(msgHtml), ...asks]);
+  const working = S.busy.has(c.id) ? ['<div class="m working" role="status"><span class="dot" aria-hidden="true"></span>작업 중 <span data-elapsed aria-hidden="true"></span></div>'] : [];
+  patch(box, [...c.messages.map(msgHtml), ...working, ...asks]);
+  tickElapsed();
   if (typing && fs && !typing.isConnected) {
     const again = box.querySelector<HTMLInputElement>(`fieldset[data-qid="${fs.dataset.qid}"][data-qi="${fs.dataset.qi}"] [data-other]`);
     again?.focus();
@@ -430,6 +434,16 @@ function renderMsgs() {
   if (atBottom) box.scrollTop = box.scrollHeight;
   renderToBottom();
 }
+
+// "작업 중" 줄의 경과 시간. 줄 html 은 그대로 두고 숫자만 바꾼다(patch 가 갈아 끼우지 않게).
+function tickElapsed() {
+  const el = $("msgs").querySelector<HTMLElement>("[data-elapsed]");
+  const t0 = S.cur ? busySince.get(S.cur) : undefined;
+  if (!el || !t0) return;
+  const s = Math.floor((Date.now() - t0) / 1000);
+  el.textContent = s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`;
+}
+setInterval(tickElapsed, 1000);
 
 // 맨 아래가 안 보일 때만 "맨 아래로". 이 채팅에 답을 기다리는 질문·승인이 있으면 그걸 알린다(아래에 붙어 있어 놓치기 쉽다).
 function renderToBottom() {
