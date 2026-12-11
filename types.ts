@@ -79,6 +79,7 @@ export interface AccountStatus {
 export interface AskRequest {
   toolName: string;
   input: Record<string, unknown>;
+  canAlways?: boolean; // SDK 가 "항상 허용" 규칙을 줬을 때만 true
 }
 export interface Ask extends AskRequest {
   id: string;

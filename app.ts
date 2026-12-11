@@ -484,9 +484,12 @@ function questionHtml(a: Ask) {
 }
 
 function toolAskHtml(a: Ask) {
-  return `<div class="ask" role="group" aria-label="도구 승인"><b>${esc(a.toolName)}</b> 실행을 허용할까요?
-        <pre>${esc(JSON.stringify(a.input, null, 2))}</pre>
-        <div class="row"><button data-ask="${a.id}" data-allow="1">허용</button><button data-ask="${a.id}" data-allow="1" data-always="1">항상 허용</button><button data-ask="${a.id}">거부</button></div></div>`;
+  // 도구 카드와 같은 요약(Edit 는 diff, Bash 는 명령)으로 보여 준다. 날 JSON 은 모르는 도구일 때만.
+  const { arg, body } = toolParts({ id: a.id, name: a.toolName, input: a.input });
+  const label = toolLabel(a.toolName);
+  return `<div class="ask perm" role="group" aria-label="${esc(label)} 실행 승인"><div class="ph"><span class="chip">승인 필요</span><b>${esc(label)}</b> 실행을 허용할까요?</div>
+        ${arg ? `<div class="arg" title="${esc(arg)}">${esc(arg)}</div>` : ""}${body}
+        <div class="row"><button class="primary" data-ask="${a.id}" data-allow="1">허용</button>${a.canAlways ? `<button data-ask="${a.id}" data-allow="1" data-always="1" title="같은 종류의 요청은 다시 묻지 않아요">항상 허용</button>` : ""}<button data-ask="${a.id}">거부</button></div></div>`;
 }
 
 // 지금 이 채팅이 어느 계정에서 도는지 + 폴더.

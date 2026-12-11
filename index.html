@@ -142,6 +142,11 @@
   .ask button:disabled, #accounts button:disabled { opacity: .5; cursor: default; }
   .ask pre { margin: 6px 0; font: 14px/1.4 Consolas, monospace; white-space: pre-wrap; max-height: 200px; overflow: auto; color: var(--dim); }
   .ask .row { display: flex; gap: 8px; }
+  .ask.perm .ph { margin-bottom: 6px; }
+  .ask.perm .arg { font: 14px Consolas, monospace; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ask.perm pre { color: var(--text); background: var(--code); padding: 8px 10px; border-radius: 6px; max-height: 320px; }
+  .ask.perm .row { margin-top: 10px; }
+  .ask .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   #composer { padding: 12px 24px 18px; display: flex; gap: 8px; max-width: 908px; width: 100%; margin: 0 auto; }
   textarea { flex: 1; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 46px; max-height: 200px; }
   #empty { margin: auto; color: var(--dim); text-align: center; }

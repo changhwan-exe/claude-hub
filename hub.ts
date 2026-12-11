@@ -485,7 +485,7 @@ export class Hub {
       if (!r?.answers) return { behavior: "deny", message: "사용자가 질문에 답하지 않았다." };
       return { behavior: "allow", updatedInput: { ...input, answers: r.answers } };
     }
-    const { allow, always } = await this.ask(chat.id, { toolName, input });
+    const { allow, always } = await this.ask(chat.id, { toolName, input, canAlways: !!suggestions?.length });
     if (!allow) return { behavior: "deny", message: "사용자가 거부했다." };
     return { behavior: "allow", updatedInput: input, ...(always && suggestions ? { updatedPermissions: suggestions } : {}) };
   }
