@@ -88,6 +88,7 @@ app.whenReady().then(() => {
   handle("setAccount", (id, name) => hub.setAccount(id, name));
   handle("rename", (id, title) => hub.rename(id, title));
   handle("setOptions", (id, opts) => hub.setOptions(id, opts));
+  handle("setPermissionMode", (id, mode) => hub.setPermissionMode(id, mode));
   handle("pickFolder", async () => (await dialog.showOpenDialog(win!, { properties: ["openDirectory"] })).filePaths[0] ?? null);
   handle("create", (args) => hub.create(args));
   handle("send", (id, text, imgs) => void hub.send(id, text, null, imgs)); // 결과는 이벤트로 온다

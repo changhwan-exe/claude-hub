@@ -1,6 +1,6 @@
 // 여러 Claude 계정을 한 계정처럼: 채팅마다 Agent SDK 세션 하나, 한도가 걸리면 다른 계정으로 세션을 옮겨 이어간다.
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentDefinition, EffortLevel, McpSdkServerConfigWithInstance, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AgentDefinition, EffortLevel, McpSdkServerConfigWithInstance, PermissionMode, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import fs from "node:fs";
 import os from "node:os";
@@ -323,6 +323,15 @@ export class Hub {
     this.changed(chat);
   }
 
+  // 권한 모드. 살아있는 세션에는 바로 적용하고, 없으면 다음 세션 시작 때 적용된다.
+  async setPermissionMode(chatId: string, mode: PermissionMode) {
+    const chat = this.find(chatId);
+    if (!chat) return;
+    chat.permissionMode = mode;
+    this.changed(chat);
+    await this.runtime(chat).q?.setPermissionMode(mode);
+  }
+
   find(nameOrId: string): Chat | undefined {
     return this.chats.find((c) => c.id === nameOrId) ?? this.chats.find((c) => c.name === nameOrId);
   }
@@ -334,9 +343,10 @@ export class Hub {
     return name;
   }
 
-  // model·effort 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
-  create({ name, cwd, model = "auto", effort = "" }: { name?: string; cwd: string; model?: string; effort?: string }): Chat {
-    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin: null, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, messages: [], todos: [] };
+  // model·effort·pin·permissionMode 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
+  create({ name, cwd, model = "auto", effort = "", pin = null, permissionMode = "default" }: { name?: string; cwd: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }): Chat {
+    pin = this.accounts.some((a) => a.name === pin) ? pin : null; // 지워진 계정은 자동으로
+    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, permissionMode, messages: [], todos: [] };
     this.chats.push(chat);
     this.changed(chat);
     return chat;
@@ -458,6 +468,8 @@ export class Hub {
       options: {
         ...opts,
         cwd: chat.cwd,
+        permissionMode: chat.permissionMode ?? "default",
+        allowDangerouslySkipPermissions: true, // 세션 중에 bypassPermissions 로 바꾸려면 시작 때부터 켜 있어야 한다
         env: envFor(account),
         resume: chat.sessionId ?? undefined,
         settingSources: ["user", "project", "local"],

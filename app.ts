@@ -6,6 +6,7 @@ type Usage = import("./types.ts").Usage;
 type Message = import("./types.ts").Message;
 type ToolInfo = import("./types.ts").ToolInfo;
 type SlashInfo = import("./types.ts").SlashInfo;
+type PermissionMode = import("@anthropic-ai/claude-agent-sdk").PermissionMode;
 
 // id 가 아는 요소면 그 요소 타입을, 모르면 HTMLElement 를 돌려준다. index.html 의 id 와 같이 고칠 것.
 interface Els {
@@ -26,6 +27,7 @@ interface Els {
   acct: HTMLSelectElement;
   model: HTMLSelectElement;
   effort: HTMLSelectElement;
+  perm: HTMLSelectElement;
   theme: HTMLSelectElement;
   composer: HTMLFormElement;
   addForm: HTMLFormElement;
@@ -105,6 +107,7 @@ async function init() {
   st.asks.forEach((a) => S.asks.set(a.id, a));
   S.accounts = st.accounts;
   $("model").innerHTML = st.models.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
+  $("perm").innerHTML = PERMS.map(([m, l]) => `<option value="${m}">${l}</option>`).join("");
   $("effort").innerHTML = st.efforts.map((e) => `<option value="${e}">노력: ${e || "기본"}</option>`).join("");
   renderList();
   renderAccounts();
@@ -127,7 +130,7 @@ async function loadUsage() {
 hub.on("chat", (c) => {
   S.chats.set(c.id, c);
   renderList();
-  if (c.id === S.cur) renderMsgs(), renderMeta();
+  if (c.id === S.cur) renderMsgs(), renderMeta(), ($("perm").value = c.permissionMode ?? "default");
 });
 hub.on("removed", (id) => {
   S.chats.delete(id);
@@ -536,6 +539,7 @@ function select(id: string | null) {
   $("title").value = c.title || c.name;
   $("model").value = c.model ?? "";
   $("effort").value = c.effort ?? "";
+  $("perm").value = c.permissionMode ?? "default";
   renderMeta();
   renderMsgs();
   renderComposer();
@@ -543,9 +547,9 @@ function select(id: string | null) {
   $("input").focus();
 }
 
-// 폴더에 새 채팅을 연다. like 채팅이 있으면 그 모델·노력을 물려받는다.
+// 폴더에 새 채팅을 연다. like 채팅이 있으면 그 계정·모델·노력·권한 모드를 물려받는다.
 async function newChat(cwd: string, like?: Chat) {
-  const c = await hub.call("create", { cwd, model: like?.model, effort: like?.effort });
+  const c = await hub.call("create", { cwd, model: like?.model, effort: like?.effort, pin: like?.pin, permissionMode: like?.permissionMode });
   S.chats.set(c.id, c);
   S.collapsed.delete(cwd);
   select(c.id);
@@ -696,9 +700,12 @@ $("mcpTable").onclick = (e) => {
   if (server) connect(server);
 };
 
+const PERMS: [PermissionMode, string][] = [["default", "권한: 기본(매번 묻기)"], ["acceptEdits", "권한: 편집 자동 허용"], ["plan", "권한: 플랜 모드"], ["auto", "권한: 자동"], ["bypassPermissions", "권한: 모두 허용(위험)"], ["dontAsk", "권한: 묻지 않음(미허용은 거부)"]];
+const PERM_CYCLE = ["default", "acceptEdits", "plan", "auto"];
 const saveOptions = () => S.cur && hub.call("setOptions", S.cur, { model: $("model").value, effort: $("effort").value });
 $("model").onchange = saveOptions;
 $("effort").onchange = saveOptions;
+$("perm").onchange = () => S.cur && hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode);
 
 // 선택형 질문 카드: 고른 것을 S.picks 에 담고, 모든 질문에 답이 있어야 보내기가 켜진다.
 const qpick = (e: Event) => {
@@ -854,6 +861,13 @@ $("composer").onsubmit = (e) => {
   $("input").style.height = "";
 };
 $("input").onkeydown = (e) => {
+  // Shift+Tab: 권한 모드 순환(위험한 bypassPermissions·dontAsk 는 메뉴로만)
+  if (e.key === "Tab" && e.shiftKey && S.cur) {
+    e.preventDefault();
+    const i = PERM_CYCLE.indexOf($("perm").value);
+    $("perm").value = PERM_CYCLE[(i + 1) % PERM_CYCLE.length]; // 순환 밖 모드(-1)면 default 로
+    return void hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode);
+  }
   if (slashItems.length && !$("slash").hidden) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();

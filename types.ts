@@ -46,6 +46,8 @@ export interface Message {
   account?: string; // 이 메시지를 쓴(답한) 계정 이름
 }
 
+import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+
 export interface Chat {
   id: string;
   name: string;
@@ -56,6 +58,7 @@ export interface Chat {
   sessionId: string | null;
   model: string;
   effort: string;
+  permissionMode?: PermissionMode; // 없으면 default
   messages: Message[];
   todos?: TodoItem[]; // Claude 의 최신 할 일 목록
   lastCost?: number; // 마지막으로 본 누적 비용(차례별 비용 = 차이)
@@ -140,8 +143,9 @@ export interface Api {
   setAccount: (chatId: string, name: string) => void;
   rename: (chatId: string, title: string) => void;
   setOptions: (chatId: string, opts: { model: string; effort: string }) => void;
+  setPermissionMode: (chatId: string, mode: PermissionMode) => void;
   pickFolder: () => string | null;
-  create: (args: { cwd: string; name?: string; model?: string; effort?: string }) => Chat;
+  create: (args: { cwd: string; name?: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }) => Chat;
   send: (chatId: string, text: string, images?: ImageIn[]) => void;
   image: (id: string) => string | null; // data URL
   commands: (chatId: string) => SlashInfo[];
