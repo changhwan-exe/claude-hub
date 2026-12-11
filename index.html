@@ -222,6 +222,10 @@
   .code { position: relative; }
   .code .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 1px 8px; background: var(--panel); opacity: 0; }
   .code:hover .copy, .code .copy:focus-visible { opacity: 1; }
+  /* 답변 전체 복사: 답변에 마우스를 올리거나 Tab 으로 갔을 때만 보인다 */
+  .m.assistant { position: relative; }
+  .m.assistant .copymsg { position: absolute; right: -6px; bottom: -22px; font-size: 12px; padding: 0 8px; color: var(--dim); border-color: transparent; opacity: 0; }
+  .m.assistant:hover .copymsg, .m.assistant .copymsg:focus-visible { opacity: 1; }
   .hljs-keyword, .hljs-doctag, .hljs-selector-tag, .hljs-meta .hljs-keyword { color: var(--hl-kw); }
   .hljs-string, .hljs-regexp, .hljs-addition { color: var(--hl-str); }
   .hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--hl-num); }
@@ -275,7 +279,7 @@
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
       <button id="attachBtn" type="button" title="이미지 첨부 (붙여넣기·끌어다 놓기도 돼요)" aria-label="이미지 첨부">🖼</button>
       <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-      <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
+      <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령, ↑ 로 마지막 글)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
       <button id="send">보내기</button>
       <button id="stop" type="button" hidden>중단</button>
     </form>

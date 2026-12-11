@@ -277,13 +277,13 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 const imgsHtml = (ids: string[] | undefined, alt: string) => (ids?.length ? `<div class="imgs">${ids.map((id) => `<img data-img="${esc(id)}" alt="${alt}" tabindex="0">`).join("")}</div>` : "");
 
-function msgHtml(m: Message): string {
+function msgHtml(m: Message, i: number): string {
   const imgs = imgsHtml(m.images, "첨부 이미지");
   switch (m.role) {
     case "user":
       return `<div class="m user">${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
     case "assistant":
-      return `<div class="m assistant">${marked.parse(m.text)}</div>`;
+      return `<div class="m assistant">${marked.parse(m.text)}<button type="button" class="copymsg" data-copymsg="${i}" aria-label="답변 복사 (마크다운)">복사</button></div>`;
     case "tool":
       return toolHtml(m);
     case "thinking":
@@ -475,9 +475,11 @@ function renderTodos() {
 
 // 메시지 안의 버튼·그림 클릭: 코드 복사, 이미지 확대, 아티팩트(크게 보기·앱 안 창). 처리했으면 true.
 function richClick(t: HTMLElement): boolean {
-  const copy = t.closest<HTMLElement>("[data-copy]");
+  const copy = t.closest<HTMLElement>("[data-copy], [data-copymsg]");
   if (copy) {
-    navigator.clipboard.writeText(copy.parentElement?.querySelector("code")?.textContent ?? "").then(() => {
+    const i = copy.dataset.copymsg;
+    const txt = i !== undefined ? (curChat()?.messages[Number(i)]?.text ?? "") : (copy.parentElement?.querySelector("code")?.textContent ?? "");
+    navigator.clipboard.writeText(txt).then(() => {
       copy.textContent = "복사됨";
       setTimeout(() => (copy.textContent = "복사"), 1200);
     });
@@ -1015,6 +1017,14 @@ $("input").onkeydown = (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
     $("composer").requestSubmit();
+  }
+  // 빈 입력창에서 ↑: 이 채팅에서 내가 마지막으로 보낸 글을 다시 불러온다(고쳐 보내기용, CLI 처럼).
+  if (e.key === "ArrowUp" && !$("input").value && !e.isComposing) {
+    const last = curChat()?.messages.findLast((m) => m.role === "user" && !m.from && m.text !== "(이미지)");
+    if (!last) return;
+    e.preventDefault();
+    $("input").value = last.text;
+    fitInput();
   }
 };
 // 입력창 높이를 글 줄 수에 맞춘다(최대 높이는 CSS).
