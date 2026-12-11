@@ -24,6 +24,7 @@ const ARTIFACT_CSP = [
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let titleOf = (_id: string) => ""; // 채팅 id → 제목(허브가 생기면 채운다). 알림 글에 쓴다
 let quitting = false; // false 면 창 닫기는 트레이로 숨기기
 // shortcut: 임시 단색 아이콘, 앱 아이콘 생기면 교체
 const TRAY_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGO4WR7+nxLMMGrAqAGjBgwXAwBbv6YfPBdm3gAAAABJRU5ErkJggg==";
@@ -35,7 +36,10 @@ const asks = new Map<string, { req: Ask; resolve: (reply: AskReply) => void }>()
 const emit = (event: keyof Events, data: Events[keyof Events]) => {
   win?.webContents.send(event, data);
   // 창을 보고 있지 않을 때 답이 끝나거나 질문이 오면 작업 표시줄 단추를 깜빡인다(창을 보면 멈춘다).
-  if (win?.isVisible() && !win.isFocused() && (event === "ask" || (event === "busy" && !(data as Events["busy"]).busy))) win.flashFrame(true);
+  const done = event === "busy" && !(data as Events["busy"]).busy;
+  if (win?.isVisible() && !win.isFocused() && (event === "ask" || done)) win.flashFrame(true);
+  // 트레이에 숨겨 둔 동안에는 깜빡일 단추가 없어 풍선으로 알린다(질문 풍선은 ask 쪽에서 띄운다).
+  if (done && win && !win.isVisible()) tray?.displayBalloon({ title: "Claude Hub", content: `"${titleOf((data as Events["busy"]).id)}" 답변이 끝났습니다` });
 };
 // 화면이 부르는 채널. 이름·인자·결과가 types.ts 의 Api 와 어긋나면 컴파일 오류가 난다.
 // 파일이 있으면 JSON 으로 읽고, 없으면 fallback.
@@ -88,6 +92,10 @@ app.whenReady().then(() => {
     return new Response(new Uint8Array(fs.readFileSync(file)), { headers: { "Content-Type": mimeOf(file), "Content-Security-Policy": ARTIFACT_CSP, "Access-Control-Allow-Origin": "*" } });
   });
   const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS, ...added.map((a) => ({ ...a, added: true }))] });
+  titleOf = (id) => {
+    const c = hub.find(id);
+    return c ? c.title || c.name : "";
+  };
 
   handle("state", () => ({
     chats: hub.chats,
@@ -178,6 +186,7 @@ app.whenReady().then(() => {
   tray = new Tray(nativeImage.createFromDataURL(TRAY_ICON));
   tray.setToolTip("Claude Hub");
   tray.on("click", showWin);
+  tray.on("balloon-click", showWin);
   tray.setContextMenu(Menu.buildFromTemplate([{ label: "열기", click: showWin }, { label: "종료", click: () => ((quitting = true), app.quit()) }]));
   win.loadFile("index.html");
 });
