@@ -544,10 +544,17 @@ window.onfocus = () => {
   if (S.cur && S.unread.delete(S.cur)) renderList();
 };
 
+// 채팅별로 쓰다 만 글. 다른 채팅으로 옮겨도 딸려 가지 않고, 돌아오면 그대로 있다(앱을 끄면 사라진다).
+const drafts = new Map<string, string>();
+
 function select(id: string | null) {
-  if (id !== S.cur && S.attach.length) {
-    S.attach = []; // 다른 채팅으로 첨부가 딸려 가지 않게
-    renderAttach();
+  if (id !== S.cur) {
+    if (S.cur) $("input").value.trim() ? drafts.set(S.cur, $("input").value) : drafts.delete(S.cur);
+    $("input").value = (id && drafts.get(id)) || "";
+    if (S.attach.length) {
+      S.attach = []; // 다른 채팅으로 첨부가 딸려 가지 않게
+      renderAttach();
+    }
   }
   closeSlash();
   S.cur = id;
@@ -566,6 +573,7 @@ function select(id: string | null) {
   renderMeta();
   renderMsgs();
   renderComposer();
+  fitInput(); // 보이게 된 뒤라야 높이를 잴 수 있다
   $("msgs").scrollTop = $("msgs").scrollHeight;
   $("input").focus();
 }
@@ -889,6 +897,7 @@ $("composer").onsubmit = (e) => {
   const text = $("input").value.trim();
   if ((!text && !S.attach.length) || !S.cur) return;
   hub.call("send", S.cur, text || "(이미지)", S.attach.map(({ mediaType, data }) => ({ mediaType, data })));
+  drafts.delete(S.cur);
   S.attach = [];
   renderAttach();
   closeSlash();
@@ -921,16 +930,20 @@ $("input").onkeydown = (e) => {
     $("composer").requestSubmit();
   }
 };
-$("input").oninput = () => {
+// 입력창 높이를 글 줄 수에 맞춘다(최대 높이는 CSS).
+function fitInput() {
   $("input").style.height = "";
-  $("input").style.height = `${$("input").scrollHeight + $("input").offsetHeight - $("input").clientHeight}px`; // 테두리만큼 더해야 한 줄일 때 스크롤이 안 생긴다
+  if ($("input").value) $("input").style.height = `${$("input").scrollHeight + $("input").offsetHeight - $("input").clientHeight}px`; // 테두리만큼 더해야 한 줄일 때 스크롤이 안 생긴다
+}
+$("input").oninput = () => {
+  fitInput();
   slashSel = 0;
   updateSlash();
 };
 $("stop").onclick = () => S.cur && hub.call("stop", S.cur);
 $("del").onclick = () => {
   const c = curChat();
-  if (c && confirm(`"${c.name}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
+  if (c && confirm(`"${chatTitle(c)}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
 };
 
 init();
