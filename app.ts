@@ -526,7 +526,7 @@ function renderMeta() {
   $("meta").textContent = c.cwd;
   $("meta").title = c.cwd;
   if (document.activeElement !== $("title")) $("title").value = chatTitle(c);
-  // 계정: "자동"(우선순위대로, 한도에 걸리면 다음 계정)이거나 한 계정으로 고정. 고정한 계정이 한도에 걸리면 자동으로 옮겨 간다.
+  // 계정: "자동"(우선순위대로, 한도에 걸리면 다음 계정)이거나 한 계정으로 고정. 고정한 계정이 한도에 걸리면 옮기지 않고 풀릴 때까지 기다린다.
   const now = S.accounts.find((a) => a.name === c.account);
   $("acct").innerHTML =
     `<option value="">자동 · 지금 ${esc(now?.id ?? c.account)}</option>` +

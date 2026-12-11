@@ -327,13 +327,13 @@ test("accountPlan: plan name from the account folder, Max shows its multiplier",
   assert.equal(plan({ organizationType: "claude_team" }), "Team");
 });
 
-test("pinned account is used while it is available, falls back when limited, returns when freed", async () => {
+test("pinned account is used only by itself: waits when limited instead of falling back", async () => {
   const { hub } = makeHub(async function* (acc) { yield* done(acc); });
   const c = hub.create({ name: "A", cwd: tmp() }); // 자동 = 우선순위 첫째(a1)
   hub.setAccount(c.id, "a2");
   assert.equal(await hub.send(c.id, "x"), "a2");
   hub.limitedUntil.a2 = Date.now() + 60_000;
-  assert.equal(await hub.send(c.id, "y"), "a1"); // 고정한 계정이 한도 → 자동 전환
+  assert.equal(hub.pickFor(c), null); // 고정한 계정이 한도 → 다른 계정으로 안 넘어가고 대기
   hub.limitedUntil.a2 = 0;
   assert.equal(await hub.send(c.id, "z"), "a2"); // 풀리면 고정한 계정으로 복귀
   hub.setAccount(c.id, "");
