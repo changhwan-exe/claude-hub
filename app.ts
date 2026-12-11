@@ -591,6 +591,20 @@ function renderComposer() {
   $("stop").hidden = !busy;
 }
 
+// 화면 아래 잠깐 뜨는 알림(작업을 막는 alert 대신). 누르면 바로 닫힌다. bad 면 경고색에 더 오래.
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(msg: string, bad = false) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.toggle("bad", bad);
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), bad ? 10_000 : 4000);
+}
+$("toast").onclick = () => ($("toast").hidden = true);
+// 메인 프로세스 호출이 실패해도 조용히 묻히지 않게.
+window.addEventListener("unhandledrejection", (e) => toast(`오류: ${e.reason instanceof Error ? e.reason.message : String(e.reason)}`, true));
+
 // 창으로 돌아오면 보고 있던 채팅은 읽은 것으로.
 window.onfocus = () => {
   if (S.cur && S.unread.delete(S.cur)) renderList();
@@ -710,7 +724,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-const loginAccount = (name: string) => hub.call("loginAccount", name).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
+const loginAccount = (name: string) => hub.call("loginAccount", name).then((r) => r.ok || toast(`로그인 실패\n${r.output}`, true));
 $("refreshUse").onclick = loadUsage;
 $("accList").onclick = (e) => {
   const t = e.target as HTMLButtonElement;
@@ -894,10 +908,16 @@ function renderAttach() {
 }
 async function addFiles(files: Iterable<File>) {
   for (const f of files) {
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
-    if (S.attach.length >= 5) return void alert("이미지는 한 번에 5장까지 보낼 수 있어요.");
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+      toast(`${f.name || "이 파일"} 은 첨부할 수 없어요. 이미지(PNG·JPEG·GIF·WebP)만 보낼 수 있어요.`);
+      continue;
+    }
+    if (S.attach.length >= 5) {
+      toast("이미지는 한 번에 5장까지 보낼 수 있어요.");
+      break;
+    }
     if (f.size > 5 * 1024 * 1024) {
-      alert(`${f.name || "이미지"} 가 5MB 를 넘어서 보낼 수 없어요.`);
+      toast(`${f.name || "이미지"} 가 5MB 를 넘어서 보낼 수 없어요.`);
       continue;
     }
     const url = await new Promise<string>((ok) => {

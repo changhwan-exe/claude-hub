@@ -247,6 +247,8 @@
   #slash .pad { padding: 8px 12px; margin: 0; }
   /* 스크롤을 올려 둔 동안 아래에 뜨는 "맨 아래로"(질문이 기다리면 경고색). 높이만큼 위로 당겨 자리를 차지하지 않는다 */
   #toBottom { align-self: center; height: 36px; margin: -44px 0 8px; padding: 0 16px; font-size: 14px; border-radius: 999px; background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / .3); position: relative; z-index: 3; }
+  #toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); max-width: min(640px, 80vw); max-height: 40vh; overflow: auto; z-index: 20; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; font-size: 15px; white-space: pre-wrap; box-shadow: 0 8px 28px rgb(0 0 0 / .4); cursor: pointer; }
+  #toast.bad { border-color: var(--warn); }
   #toBottom.ask { background: var(--warn); border-color: var(--warn); color: var(--on-warn); font-weight: 700; }
 </style>
 </head>
@@ -284,6 +286,7 @@
       <button id="stop" type="button" hidden>중단</button>
     </form>
   </main>
+  <div id="toast" role="status" hidden></div>
   <dialog id="settings" aria-labelledby="setTitle">
     <h2 id="setTitle">설정</h2>
     <h3>테마</h3>
