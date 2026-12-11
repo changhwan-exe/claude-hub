@@ -721,7 +721,8 @@ document.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && !e.altKey && k === "n") {
     e.preventDefault();
     (e.shiftKey || !S.cur ? $("new") : $("newHere")).click();
-  } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+  } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !(e.target instanceof HTMLSelectElement)) {
+    // 선택 상자에서 Alt+↓ 는 목록 열기라 건드리지 않는다
     const ids = visibleChats();
     if (!ids.length) return;
     e.preventDefault();
