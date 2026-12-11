@@ -287,7 +287,7 @@ function msgHtml(m: Message, i: number): string {
   const imgs = imgsHtml(m.images, "첨부 이미지");
   switch (m.role) {
     case "user":
-      return `<div class="m user">${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
+      return `<div class="m user"${m.at ? ` title="${when(m.at)}"` : ""}>${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
     case "assistant":
       return `<div class="m assistant">${marked.parse(m.text)}<button type="button" class="copymsg" data-copymsg="${i}" aria-label="답변 복사 (마크다운)">복사</button></div>`;
     case "tool":
@@ -371,7 +371,7 @@ function turnHtml(m: Message): string {
   if (!t) return `<div class="m turn">${esc(m.text)}</div>`;
   const acc = S.accounts.find((x) => x.name === m.account);
   const hue = [...(m.account ?? "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  return `<div class="m turn"><span>${t.ms >= 10000 ? Math.round(t.ms / 1000) : (t.ms / 1000).toFixed(1)}초</span><span>입력 ${tok(t.inTokens)} · 출력 ${tok(t.outTokens)}</span>${t.costUsd !== null ? `<span title="구독 계정은 API 요금으로 환산한 값이에요">≈$${t.costUsd.toFixed(2)}</span>` : ""}${m.account ? `<span class="acc"><i style="--c:hsl(${hue} 60% 55%)"></i>${esc(acc?.id ?? m.account)}</span>` : ""}</div>`;
+  return `<div class="m turn">${m.at ? `<time title="${new Date(m.at).toLocaleString()}">${when(m.at)}</time>` : ""}<span>${t.ms >= 10000 ? Math.round(t.ms / 1000) : (t.ms / 1000).toFixed(1)}초</span><span>입력 ${tok(t.inTokens)} · 출력 ${tok(t.outTokens)}</span>${t.costUsd !== null ? `<span title="구독 계정은 API 요금으로 환산한 값이에요">≈$${t.costUsd.toFixed(2)}</span>` : ""}${m.account ? `<span class="acc"><i style="--c:hsl(${hue} 60% 55%)"></i>${esc(acc?.id ?? m.account)}</span>` : ""}</div>`;
 }
 
 // 앱이 복사해 둔 아티팩트는 hub-artifact:// 로 읽는다. 버전이 바뀌면 주소가 달라져서 다시 불러온다.

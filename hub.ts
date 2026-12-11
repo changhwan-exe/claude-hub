@@ -379,6 +379,7 @@ export class Hub {
   }
 
   note(chat: Chat, msg: Message) {
+    msg.at ??= Date.now();
     chat.messages.push(msg);
     this.changed(chat);
   }

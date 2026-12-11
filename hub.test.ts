@@ -346,8 +346,10 @@ test("title comes from the first message, rename wins, new chats inherit model a
   const { hub } = makeHub(async function* (acc) { yield* done(acc); });
   const c = hub.create({ name: "A", cwd: tmp() });
   assert.equal(c.title, "");
+  const t0 = Date.now();
   await hub.send(c.id, "첫 줄 제목\n둘째 줄");
   assert.equal(c.title, "첫 줄 제목");
+  assert.ok(c.messages.every((m) => typeof m.at === "number" && m.at >= t0)); // 기록한 메시지마다 시각이 붙는다
   await hub.send(c.id, "다른 말");
   assert.equal(c.title, "첫 줄 제목");
   hub.rename(c.id, "  내 제목 ");

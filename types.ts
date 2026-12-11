@@ -44,6 +44,7 @@ export interface Message {
   level?: NoticeLevel;
   artifact?: ArtifactInfo;
   account?: string; // 이 메시지를 쓴(답한) 계정 이름
+  at?: number; // 기록한 시각(ms). 이 필드가 생기기 전 채팅에는 없다
 }
 
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
