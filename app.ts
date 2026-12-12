@@ -137,7 +137,7 @@ async function loadUsage() {
 hub.on("chat", (c) => {
   S.chats.set(c.id, c);
   renderList();
-  if (c.id === S.cur) renderMsgs(), renderMeta(), renderLive(), ($("perm").value = permOf(c));
+  if (c.id === S.cur) renderMsgs(), renderMeta(), ($("perm").value = permOf(c)), renderLive(); // 권한을 먼저 맞춰야 상태줄이 그 값을 보인다
 });
 hub.on("removed", (id) => {
   S.chats.delete(id);
@@ -554,8 +554,15 @@ function renderLive() {
   }
   for (const t of l?.tasks ?? []) row(t.kind === "agent" ? "Agent" : "백그라운드 셸", t.label, t.since);
   for (const q of l?.queue ?? []) rows.push(`<div class="q"><span>대기 중 · ${q.from ? `[${esc(q.from)}] ` : ""}${esc(q.text.split("\n")[0])}${q.images?.length ? " 🖼" : ""}</span><button type="button" data-cancel="${esc(q.id)}" aria-label="대기 취소" title="대기 취소">×</button></div>`);
-  const html = rows.join("");
-  $("live").hidden = !rows.length;
+  // 맨 위 한 줄은 항상(CLI 입력창 아래 줄처럼): 쉴 때는 권한 모드, 작업 중이면 경과·백그라운드 수·단축키.
+  const busy = !!c && S.busy.has(c.id);
+  const bg = l?.tasks.length ?? 0;
+  const perm = $("perm").selectedOptions[0]?.textContent ?? "";
+  const foot = busy
+    ? `<span class="on">● 작업 중 <span data-since="${busySince.get(c!.id) ?? Date.now()}"></span></span>${bg ? `<span>백그라운드 ${bg}</span>` : ""}<span>Esc 중단</span><span>Enter 대기열</span><span>Ctrl+Enter 바로 보내기</span>`
+    : `<span>⏵ ${esc(perm)}</span>${bg ? `<span>백그라운드 ${bg}</span>` : ""}<span>Shift+Tab 모드 전환</span>`;
+  const html = `<div class="foot">${foot}</div>${rows.join("")}`;
+  $("live").hidden = !c;
   if (html !== liveHtml) $("live").innerHTML = liveHtml = html;
   tickElapsed();
 }
@@ -712,10 +719,8 @@ function renderComposer() {
   const asked = !!S.cur && stopping.has(S.cur);
   $("stop").disabled = asked;
   $("stop").textContent = asked ? "중단 중…" : "중단 (Esc)";
-  $("input").placeholder = busy ? "작업 중: Enter 대기열 · Ctrl+Enter 바로 보내기 · Esc 중단" : IDLE_HINT;
-  renderLive();
+  renderLive(); // 작업 중 안내(Enter 대기열 · Ctrl+Enter · Esc)는 입력창 아래 상태줄이 보여 준다
 }
-const IDLE_HINT = $("input").placeholder;
 
 // 화면 아래 잠깐 뜨는 알림(작업을 막는 alert 대신). 누르면 바로 닫힌다. bad 면 경고색에 더 오래.
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -749,7 +754,7 @@ function select(id: string | null) {
   if (id) S.unread.delete(id);
   const c = curChat();
   $("empty").hidden = !!c;
-  for (const el of ["msgs", "composer"]) $(el).hidden = !c;
+  for (const el of ["msgs", "composer", "live"]) $(el).hidden = !c;
   $("toBottom").hidden = true;
   document.querySelector("header")!.hidden = !c;
   $("todos").hidden = true; // 이 채팅에 할 일이 있으면 renderMeta 가 다시 보인다
@@ -1008,7 +1013,7 @@ const permOf = (c: Chat) => (PERM_CYCLE.includes(c.permissionMode ?? "") ? c.per
 const saveOptions = () => S.cur && hub.call("setOptions", S.cur, { model: $("model").value, effort: $("effort").value });
 $("model").onchange = saveOptions;
 $("effort").onchange = saveOptions;
-const savePerm = () => S.cur && hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode);
+const savePerm = () => (renderLive(), S.cur && hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode));
 $("perm").onchange = savePerm;
 
 // 선택형 질문 카드: 고른 것을 S.picks 에 담고, 모든 질문에 답이 있어야 보내기가 켜진다.

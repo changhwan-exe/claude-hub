@@ -205,7 +205,9 @@
   .m.turn { font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; margin-top: -6px; }
   .m.turn .acc { display: inline-flex; gap: 5px; align-items: center; }
   .m.turn .acc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-  #live { padding: 4px 24px; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); }
+  #live { padding: 0 24px 10px; margin-top: -12px; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); } /* 입력창 아래 바짝 */
+  #live > .foot { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  #live .foot .on { color: var(--accent); }
   #live > div { max-width: 860px; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #live > div.q { display: flex; } #live .q span { overflow: hidden; text-overflow: ellipsis; }
   #live button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0 6px; }
@@ -295,7 +297,6 @@
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
     <button id="toBottom" type="button" hidden></button>
-    <div id="live" hidden></div>
     <form id="composer" hidden>
       <div id="attach" hidden></div>
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
@@ -305,6 +306,7 @@
       <button id="send">보내기</button>
       <button id="stop" type="button" hidden title="작업 중단 (Esc)">중단 (Esc)</button>
     </form>
+    <div id="live" hidden></div>
   </main>
   <div id="toast" role="status" hidden></div>
   <dialog id="settings" aria-labelledby="setTitle">
