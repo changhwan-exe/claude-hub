@@ -361,6 +361,15 @@ test("title comes from the first message, rename wins, new chats inherit model a
   assert.deepEqual([e.model, e.effort, e.pin, e.permissionMode], ["auto", "", null, "default"]);
 });
 
+test("setArchived turns the flag on and off and saves", () => {
+  const { hub } = makeHub(async function* (acc) { yield* done(acc); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  hub.setArchived(c.id, true);
+  assert.equal(c.archived, true);
+  hub.setArchived(c.id, false);
+  assert.ok(!c.archived);
+});
+
 test("rich messages: tool result pairs with its call, TodoWrite fills todos, thinking/notice/hook/turn are recorded", async () => {
   let total = 0;
   const { hub } = makeHub(async function* () {

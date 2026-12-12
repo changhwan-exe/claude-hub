@@ -206,12 +206,15 @@ function matches(c: Chat, q: string) {
   return has(chatTitle(c)) || has(c.cwd) || c.messages.some((m) => (m.role === "user" || m.role === "assistant") && has(m.text));
 }
 
+const ARCHIVE = "\u0001archive"; // 경로에 못 쓰는 문자(NUL 은 HTML 속성에서 바뀌어 피함)
 function renderList() {
   document.title = S.unread.size ? `(${S.unread.size}) Claude Hub` : "Claude Hub"; // 작업 표시줄에서도 안 읽은 채팅 수가 보이게
   const q = $("search").value.trim().toLowerCase();
   const groups = new Map<string, Chat[]>();
-  for (const c of S.chats.values()) if (!q || matches(c, q)) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
-  if (q && !groups.size) return void ($("list").innerHTML = `<p class="none">찾는 채팅이 없어요: ${esc(q)}</p>`);
+  const archived: Chat[] = [];
+  for (const c of S.chats.values()) if (!q || matches(c, q)) c.archived ? archived.push(c) : groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  if (q && !groups.size && !archived.length) return void ($("list").innerHTML = `<p class="none">찾는 채팅이 없어요: ${esc(q)}</p>`);
+  const open = !!q || S.collapsed.has(ARCHIVE); // 보관함만 반대로: 키가 있으면 펼침(기본 접힘)
   $("list").innerHTML = [...groups]
     .map(([cwd, cs]) => {
       const closed = !q && S.collapsed.has(cwd); // 검색 중에는 접은 묶음도 펼쳐 보여 준다
@@ -223,7 +226,12 @@ function renderList() {
         <span class="gc" title="채팅 ${cs.length}개">${cs.length}</span>
         <button class="gplus" data-newin="${esc(cwd)}" aria-label="${esc(folderName(cwd))} 폴더에 새 채팅" title="이 폴더에 새 채팅">+</button></div>${closed ? "" : cs.map(chatRow).join("")}</div>`;
     })
-    .join("");
+    .join("") +
+    (archived.length
+      ? `<div class="grp"><div class="gh">
+        <button class="gt" data-fold="${ARCHIVE}" aria-expanded="${open}"><span class="caret" aria-hidden="true">▾</span><span class="fn">보관함</span></button>
+        <span class="gc" title="채팅 ${archived.length}개">${archived.length}</span></div>${open ? archived.map(chatRow).join("") : ""}</div>`
+      : "");
 }
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1179,9 +1187,20 @@ $("stop").onclick = () => {
   hub.call("stop", id);
   setTimeout(() => stopping.delete(id) && renderComposer(), 10_000); // 10초 안에 안 멈추면 다시 누를 수 있게
 };
+const confirmRemove = (c: Chat) => {
+  if (confirm(`"${chatTitle(c)}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
+};
 $("del").onclick = () => {
   const c = curChat();
-  if (c && confirm(`"${chatTitle(c)}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
+  if (c) confirmRemove(c);
+};
+$("list").oncontextmenu = async (e) => {
+  const c = S.chats.get((e.target as HTMLElement).closest<HTMLElement>(".chat")?.dataset.id ?? "");
+  if (!c) return;
+  e.preventDefault();
+  const pick = await hub.call("chatMenu", !!c.archived);
+  if (pick === "archive" || pick === "unarchive") hub.call("setArchived", c.id, pick === "archive");
+  else if (pick === "delete") confirmRemove(c);
 };
 
 init();
