@@ -89,6 +89,24 @@ test("queued sends resolve 1:1 in order", async () => {
   assert.deepEqual([r1, r2], ["re:one", "re:two"]);
 });
 
+test("a turn stopped with Esc ends without an error note; a real error still notes", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield { type: "result", is_error: true, subtype: "error_during_execution" };
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const errors = () => c.messages.filter((m) => m.role === "system" && m.text.startsWith("오류")).length;
+  const r1 = hub.send(c.id, "one");
+  hub.stop(c.id);
+  release();
+  await r1;
+  assert.equal(errors(), 0);
+  await hub.send(c.id, "two");
+  assert.equal(errors(), 1);
+});
+
 test("queued messages enter the log only when their turn starts; cancel resolves empty; sendNow goes first and interrupts", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));

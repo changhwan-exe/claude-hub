@@ -253,6 +253,7 @@ interface Runtime {
   q: Query | null;
   give: ((content: Content) => void) | null;
   limited: number | null;
+  interrupted?: boolean; // 우리가 interrupt 를 보낸 차례: 끝날 때 오는 error_during_execution 은 오류가 아니다
   key?: string;
   timer?: ReturnType<typeof setTimeout>;
   artifactCalls: Map<string, { name: string; input: Record<string, unknown> }>; // 아티팩트 게시 도구 호출(결과가 올 때까지)
@@ -445,7 +446,7 @@ export class Hub {
       const turn: Turn = { id: crypto.randomUUID(), prompt, images, resolve, body, from: sender?.name ?? null, saved };
       if (front) rt.queue.unshift(turn);
       else rt.queue.push(turn);
-      if (front && rt.current) rt.q?.interrupt().catch(() => {});
+      if (front && rt.current) this.interrupt(rt);
       this.pump(chat);
       this.live(chat);
     });
@@ -464,7 +465,12 @@ export class Hub {
   stop(chatId: string) {
     const rt = this.rt.get(chatId);
     // 백그라운드 작업은 지우지 않는다: CLI 처럼 interrupt 는 차례만 멈추고 셸·에이전트는 계속 돈다(끝나면 task_notification 이 온다).
-    if (rt?.current) rt.q?.interrupt().catch(() => {});
+    if (rt?.current) this.interrupt(rt);
+  }
+
+  interrupt(rt: Runtime) {
+    rt.interrupted = true;
+    rt.q?.interrupt().catch(() => {});
   }
 
   // 화면에 대기열과 백그라운드 작업 상태를 알린다.
@@ -767,7 +773,9 @@ export class Hub {
   finish(chat: Chat, m: Outcome) {
     const rt = this.runtime(chat);
     const item = rt.current;
+    const interrupted = rt.interrupted;
     rt.current = null;
+    rt.interrupted = false;
     if (rt.limited) {
       this.limitedUntil[chat.account] = rt.limited;
       rt.limited = null;
@@ -781,7 +789,7 @@ export class Hub {
         this.dropTasks(chat);
       }
     } else {
-      if (m.is_error) this.note(chat, { role: "system", text: `오류: ${m.result ?? m.subtype}` });
+      if (m.is_error && !interrupted) this.note(chat, { role: "system", text: `오류: ${m.result ?? m.subtype}` });
       item?.resolve(m.result ?? `(${m.subtype})`);
     }
     this.emit("busy", { id: chat.id, busy: false });
