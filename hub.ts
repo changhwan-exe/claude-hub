@@ -207,6 +207,7 @@ interface Runtime {
   q: Query | null;
   give: ((content: Content) => void) | null;
   limited: number | null;
+  interrupted?: boolean; // 우리가 interrupt 를 보낸 차례: 끝날 때 오는 error_during_execution 은 오류가 아니다
   lastAt?: number; // 마지막 차례가 끝난 시각(ms). 캐시가 살아 있는지 판단용
   key?: string;
   timer?: ReturnType<typeof setTimeout>;
@@ -424,7 +425,7 @@ export class Hub {
       const turn: Turn = { id: crypto.randomUUID(), prompt, images, resolve, body, from: sender?.name ?? null, saved };
       if (front) rt.queue.unshift(turn);
       else rt.queue.push(turn);
-      if (front && rt.current) rt.q?.interrupt().catch(() => {});
+      if (front && rt.current) this.interrupt(rt);
       this.pump(chat);
       this.live(chat);
     });
@@ -443,7 +444,12 @@ export class Hub {
   stop(chatId: string) {
     const rt = this.rt.get(chatId);
     // 백그라운드 작업은 지우지 않는다: CLI 처럼 interrupt 는 차례만 멈추고 셸·에이전트는 계속 돈다(끝나면 task_notification 이 온다).
-    if (rt?.current) rt.q?.interrupt().catch(() => {});
+    if (rt?.current) this.interrupt(rt);
+  }
+
+  interrupt(rt: Runtime) {
+    rt.interrupted = true;
+    rt.q?.interrupt().catch(() => {});
   }
 
   // 화면에 대기열과 백그라운드 작업 상태를 알린다.
@@ -553,6 +559,7 @@ export class Hub {
         env: envFor(account),
         resume: chat.sessionId ?? undefined,
         settingSources: ["user", "project", "local"],
+        promptSuggestions: true, // 차례마다 다음 프롬프트 예측(result 뒤에 prompt_suggestion 으로 온다)
         ...(plugins.length ? { plugins } : {}),
         // snapshot:true — 첫 요청 때 시스템 프롬프트를 기록해 계속 같은 걸 보낸다. 앞부분이 바뀌지 않아 캐시가 안 깨진다(채팅 이름을 바꿔도 이 대화에는 반영 안 됨).
         systemPrompt: {
@@ -605,6 +612,8 @@ export class Hub {
           this.changed(chat);
         }
         this.record(chat, m);
+        // 대기열의 다음 차례가 이미 시작됐으면 늦게 온 제안은 버린다.
+        if (m.type === "prompt_suggestion" && !rt.current && m.suggestion.trim()) this.emit("suggest", { id: chat.id, text: m.suggestion.trim() });
         if (m.type === "result") {
           this.summarize(chat, m);
           this.finish(chat, m);
@@ -760,7 +769,9 @@ export class Hub {
   finish(chat: Chat, m: Outcome) {
     const rt = this.runtime(chat);
     const item = rt.current;
+    const interrupted = rt.interrupted;
     rt.current = null;
+    rt.interrupted = false;
     rt.lastAt = Date.now();
     if (rt.limited) {
       this.limitedUntil[chat.account] = rt.limited;
@@ -775,7 +786,7 @@ export class Hub {
         this.dropTasks(chat);
       }
     } else {
-      if (m.is_error) this.note(chat, { role: "system", text: `오류: ${m.result ?? m.subtype}` });
+      if (m.is_error && !interrupted) this.note(chat, { role: "system", text: `오류: ${m.result ?? m.subtype}` });
       item?.resolve(m.result ?? `(${m.subtype})`);
     }
     this.emit("busy", { id: chat.id, busy: false });
