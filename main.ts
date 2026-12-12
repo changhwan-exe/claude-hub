@@ -61,6 +61,13 @@ app.whenReady().then(() => {
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(all));
     fs.renameSync(`${file}.tmp`, file);
   };
+  // 보내지 않은 입력 글. 글자마다 바로 파일에 써서 앱 종료·PC 종료 뒤에도 남는다(작은 파일이라 매번 써도 가볍다).
+  const draftsFile = path.join(app.getPath("userData"), "drafts.json");
+  const drafts = readJson<Record<string, string>>(draftsFile, {});
+  const saveDrafts = () => {
+    fs.writeFileSync(`${draftsFile}.tmp`, JSON.stringify(drafts));
+    fs.renameSync(`${draftsFile}.tmp`, draftsFile);
+  };
   const ask = (chatId: string, req: AskRequest) =>
     new Promise<AskReply>((resolve) => {
       const id = crypto.randomUUID();
@@ -95,7 +102,13 @@ app.whenReady().then(() => {
     asks: [...asks.values()].map((a) => a.req),
     models: MODELS.map(({ id, label }) => ({ id, label })),
     efforts: EFFORTS,
+    drafts,
   }));
+  handle("saveDraft", (id, text) => {
+    if (text) drafts[id] = text;
+    else delete drafts[id];
+    saveDrafts();
+  });
   handle("setOrder", (names) => hub.setOrder(names));
   // 입력 오류는 예외 대신 {error} 로 돌려줘서 화면이 그대로 보여 주게 한다.
   handle("addAccount", (name, dir) => {
@@ -121,7 +134,10 @@ app.whenReady().then(() => {
   handle("commands", (id) => hub.commands(id));
   handle("openAppWindow", (url) => openClaudeWeb(url));
   handle("stop", (id) => hub.stop(id));
-  handle("remove", (id) => hub.remove(id));
+  handle("remove", (id) => {
+    hub.remove(id);
+    if (id in drafts) (delete drafts[id], saveDrafts());
+  });
   handle("answer", (id, answer) => {
     asks.get(id)?.resolve(answer);
     asks.delete(id);
