@@ -183,6 +183,9 @@ const NEW_MARK = '<span class="new" title="안 읽은 답변이 있어요">●</
 const BUSY_MARK = '<span class="dot" title="작업 중"></span>';
 
 // 마지막 활동 시각: 오늘이면 "14:05", 아니면 "12/3". 시각이 기록되기 전 메시지뿐이면 비운다.
+// 정렬용 최근 활동 시각. 메시지 없는 새 채팅은 맨 위, 시각 기록 전 메시지뿐이면 맨 아래.
+const activity = (c: Chat) => (c.messages.length ? (c.messages.findLast((m) => m.at)?.at ?? 0) : Infinity);
+
 function lastAt(c: Chat) {
   const at = c.messages.findLast((m) => m.at)?.at;
   if (!at) return "";
@@ -212,7 +215,8 @@ function renderList() {
   const q = $("search").value.trim().toLowerCase();
   const groups = new Map<string, Chat[]>();
   const archived: Chat[] = [];
-  for (const c of S.chats.values()) if (!q || matches(c, q)) c.archived ? archived.push(c) : groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  const byRecent = [...S.chats.values()].sort((a, b) => activity(b) - activity(a)); // 묶음 순서도 가장 최근 채팅을 따른다
+  for (const c of byRecent) if (!q || matches(c, q)) c.archived ? archived.push(c) : groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
   if (q && !groups.size && !archived.length) return void ($("list").innerHTML = `<p class="none">찾는 채팅이 없어요: ${esc(q)}</p>`);
   const open = !!q || S.collapsed.has(ARCHIVE); // 보관함만 반대로: 키가 있으면 펼침(기본 접힘)
   $("list").innerHTML = [...groups]
@@ -236,6 +240,8 @@ function renderList() {
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 // 초기화 시각을 "오늘 14:45" / "내일 09:00" / "12/18 09:00" 로.
+// 한도는 풀리는 시각이 지나도 계정 목록이 다시 오지 않으니 지금 시각으로 다시 본다.
+const limited = (a: { limitedUntil: number | null }) => (a.limitedUntil ?? 0) > Date.now();
 function when(ms: number) {
   const day = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
   const d = new Date(ms);
@@ -269,7 +275,7 @@ function usageHtml(name: string) {
 function renderMainAccount() {
   const m = S.accounts[0];
   if (!m) return ($("accMain").textContent = "계정 없음");
-  $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${m.limitedUntil ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
+  $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${limited(m) ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
 }
 
 // 팝업이 열려 있는 동안만: 30초마다 사용량 새로고침, 1초마다 남은 시간 글자 갱신.
@@ -312,7 +318,7 @@ function renderAccounts() {
   $("refreshUse").disabled = S.usageLoading;
   $("accList").innerHTML = S.accounts
     .map((a, i) => {
-      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${when(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
+      const st = limited(a) ? `<span class="stt limited">한도에 걸림 · ${when(a.limitedUntil!)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
       const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}">로그인</button>`;
       const toMain = i === 0 ? "" : `<button data-main="${esc(a.name)}" title="이 계정을 먼저 쓰도록 메인으로 지정">메인으로</button>`;
       return `<div class="acard ${i === 0 ? "ismain" : ""}">
@@ -708,7 +714,7 @@ function renderMeta() {
   const now = S.accounts.find((a) => a.name === c.account);
   $("acct").innerHTML =
     `<option value="">자동 · 지금 ${esc(now?.id ?? c.account)}</option>` +
-    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? ` (한도 · ${when(a.limitedUntil)} 풀림)` : ""}</option>`).join("");
+    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${limited(a) ? ` (한도 · ${when(a.limitedUntil!)} 풀림)` : ""}</option>`).join("");
   $("acct").value = c.pin ?? "";
 }
 
