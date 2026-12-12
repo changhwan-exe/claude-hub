@@ -130,11 +130,13 @@ export interface State {
   asks: Ask[];
   models: ModelChoice[];
   efforts: string[];
+  drafts: Record<string, string>; // 채팅 id → 보내지 않은 입력 글
 }
 
 // 화면 → 메인 호출(ipcRenderer.invoke 채널 이름과 인자·결과).
 export interface Api {
   state: () => State;
+  saveDraft: (id: string, text: string) => void;
   setOrder: (names: string[]) => void;
   addAccount: (name: string, dir: string) => { error?: string };
   loginAccount: (name: string) => CliResult;

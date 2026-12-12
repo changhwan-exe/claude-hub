@@ -95,8 +95,9 @@ const S: {
   collapsed: Set<string>;
   attach: Attach[];
   cmds: Map<string, SlashInfo[]>; // 채팅 id → "/" 명령 목록
+  drafts: Record<string, string>; // 채팅 id → 보내지 않은 입력 글(메인이 파일로 보관)
   mcp?: McpState;
-} = { chats: new Map(), busy: new Set(), asks: new Map(), accounts: [], cur: null, unread: new Set(), usage: new Map(), usageLoading: false, picks: {}, qstep: {}, collapsed: new Set<string>(JSON.parse(localStorage.getItem("collapsed") || "[]")), attach: [], cmds: new Map() };
+} = { drafts: {}, chats: new Map(), busy: new Set(), asks: new Map(), accounts: [], cur: null, unread: new Set(), usage: new Map(), usageLoading: false, picks: {}, qstep: {}, collapsed: new Set<string>(JSON.parse(localStorage.getItem("collapsed") || "[]")), attach: [], cmds: new Map() };
 
 const optionsHtml = (rows: [value: string, label: string][]) => rows.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
 const chatTitle = (c: Chat) => c.title || c.name;
@@ -109,6 +110,7 @@ async function init() {
   st.busy.forEach((id) => S.busy.add(id));
   st.asks.forEach((a) => S.asks.set(a.id, a));
   S.accounts = st.accounts;
+  S.drafts = st.drafts;
   $("model").innerHTML = optionsHtml(st.models.map((m) => [m.id, m.label]));
   $("perm").innerHTML = optionsHtml(PERMS);
   $("effort").innerHTML = optionsHtml(st.efforts.map((e) => [e, `노력: ${e || "기본"}`]));
@@ -563,6 +565,8 @@ function select(id: string | null) {
   $("model").value = c.model ?? "";
   $("effort").value = c.effort ?? "";
   $("perm").value = permOf(c);
+  $("input").value = S.drafts[c.id] ?? ""; // 채팅마다 쓰다 만 글
+  fitInput();
   renderMeta();
   renderMsgs();
   renderComposer();
@@ -875,6 +879,7 @@ function pickSlash(i: number) {
   const c = slashItems[i];
   if (!c) return;
   $("input").value = `/${c.name} `;
+  saveDraft();
   closeSlash();
   $("input").focus();
 }
@@ -894,6 +899,7 @@ $("composer").onsubmit = (e) => {
   closeSlash();
   $("input").value = "";
   $("input").style.height = "";
+  saveDraft();
 };
 $("input").onkeydown = (e) => {
   // Shift+Tab: 권한 모드 순환(CLI 처럼 4개)
@@ -921,9 +927,22 @@ $("input").onkeydown = (e) => {
     $("composer").requestSubmit();
   }
 };
-$("input").oninput = () => {
+function fitInput() {
   $("input").style.height = "";
   $("input").style.height = `${$("input").scrollHeight + $("input").offsetHeight - $("input").clientHeight}px`; // 테두리만큼 더해야 한 줄일 때 스크롤이 안 생긴다
+}
+// 쓰는 글을 이 채팅 몫으로 보관한다(메인이 바로 파일에 쓴다).
+function saveDraft() {
+  if (!S.cur) return;
+  const text = $("input").value;
+  if ((S.drafts[S.cur] ?? "") === text) return;
+  if (text) S.drafts[S.cur] = text;
+  else delete S.drafts[S.cur];
+  hub.call("saveDraft", S.cur, text);
+}
+$("input").oninput = () => {
+  fitInput();
+  saveDraft();
   slashSel = 0;
   updateSlash();
 };
