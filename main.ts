@@ -6,6 +6,9 @@ import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg } from "./hub.ts";
 import { ArtifactFiles, ImageFiles, mimeOf } from "./store.ts";
 import type { Api, Ask, AskReply, AskRequest, Chat, Events } from "./types.ts";
 
+// productName 이 생겨도 기존 데이터 폴더를 유지한다(--user-data-dir 로 따로 시험할 때는 건드리지 않는다).
+if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", path.join(app.getPath("appData"), "claude-hub"));
+
 // 아티팩트 미리보기용 주소: hub-artifact://a/<slug>/<경로>. 호스트는 대소문자가 바뀔 수 있어 고정값 a 를 쓰고 slug 는 경로에 둔다.
 protocol.registerSchemesAsPrivileged([{ scheme: "hub-artifact", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -129,7 +132,7 @@ app.whenReady().then(() => {
     height: 860,
     title: "Claude Hub",
     backgroundColor: "#1b1b1a",
-    webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
+    webPreferences: { preload: path.join(app.getAppPath(), "preload.cjs") },
   });
   win.removeMenu();
   lockNav(win); // 답변 속 링크는 기본 브라우저로
