@@ -192,6 +192,7 @@ export interface Events {
   live: LiveInfo;
   removed: string;
   accounts: AccountStatus[];
+  output: { id: string; title: string; text: string }; // /usage 같은 로컬 명령의 출력(채팅에 남기지 않고 팝업으로)
 }
 
 export interface HubBridge {
