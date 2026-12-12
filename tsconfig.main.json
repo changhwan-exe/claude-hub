@@ -1,0 +1,6 @@
+{
+  // 패키지용: 메인 프로세스를 out/ 에 JS 로 컴파일한다(`npm run dist`). 개발(`npm start`)은 .ts 를 그대로 실행한다.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": false, "outDir": "out", "allowImportingTsExtensions": true, "rewriteRelativeImportExtensions": true, "erasableSyntaxOnly": true },
+  "include": ["main.ts", "hub.ts", "store.ts", "types.ts"]
+}

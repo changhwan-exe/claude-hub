@@ -7,7 +7,8 @@
     "build": "tsc -p tsconfig.web.json && tsc --ignoreConfig preload.cts --module nodenext --target es2023 --strict --skipLibCheck",
     "check": "tsc -p tsconfig.json && tsc -p tsconfig.web.json --noEmit",
     "test": "node --test",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "dist": "npm run build && tsc -p tsconfig.main.json && electron-builder --win --publish never"
   },
   "keywords": [],
   "author": "",
@@ -22,6 +23,39 @@
   "devDependencies": {
     "@types/node": "^24.19.5",
     "electron": "^45.6.2",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.github.changhwan-exe.claude-hub",
+    "productName": "Claude Hub",
+    "extraMetadata": { "main": "out/main.js" },
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**",
+      "index.html",
+      "app.js",
+      "theme.js",
+      "types.js",
+      "preload.cjs",
+      "package.json",
+      "!**/*.map"
+    ],
+    "asarUnpack": [
+      "node_modules/@anthropic-ai/claude-agent-sdk-*/**"
+    ],
+    "win": {
+      "target": "nsis",
+      "artifactName": "Claude-Hub-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }
