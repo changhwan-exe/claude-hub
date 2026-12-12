@@ -114,6 +114,7 @@ async function init() {
   st.chats.forEach((c) => S.chats.set(c.id, c));
   st.busy.forEach((id) => (S.busy.add(id), busySince.set(id, Date.now())));
   st.asks.forEach((a) => S.asks.set(a.id, a));
+  st.lives.forEach((l) => live.set(l.id, l)); // Ctrl+R 로 화면만 다시 읽어도 대기 메시지·백그라운드 작업이 남아 있게
   S.accounts = st.accounts;
   S.drafts = st.drafts;
   $("model").innerHTML = optionsHtml(st.models.map((m) => [m.id, m.label]));
@@ -574,7 +575,7 @@ function renderLive() {
   }
   for (const t of l?.tasks ?? []) row(t.kind === "agent" ? "Agent" : "백그라운드 셸", t.label, t.since);
   // 대기 메시지는 CLI·데스크톱 앱처럼 입력창 바로 위에.
-  const queued = (l?.queue ?? []).map((q) => `<div class="q"><span class="qt">대기</span><span>&gt; ${q.from ? `[${esc(q.from)}] ` : ""}${esc(q.text.split("\n")[0])}${q.images?.length ? " 🖼" : ""}</span><button type="button" data-cancel="${esc(q.id)}" aria-label="대기 취소" title="대기 취소">×</button></div>`).join("");
+  const queued = (l?.queue ?? []).map((q) => `<div class="q"><span class="qt">대기</span><span>&gt; ${q.from ? `[${esc(q.from)}] ` : ""}${esc(q.text.split("\n")[0])}${q.images?.length ? " 🖼" : ""}</span>${q.sent ? "" : `<button type="button" data-cancel="${esc(q.id)}" aria-label="대기 취소" title="대기 취소">×</button>`}</div>`).join("");
   // 맨 위 한 줄은 항상(CLI 입력창 아래 줄처럼): 쉴 때는 권한 모드, 작업 중이면 경과·백그라운드 수·단축키.
   const busy = !!c && S.busy.has(c.id);
   const bg = l?.tasks.length ?? 0;
@@ -1215,6 +1216,9 @@ let sendNow = false; // Ctrl/Cmd+Enter 로 제출했는가
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
+  // 입력창이 비었는데 Ctrl+Enter 면 대기 중인 첫 메시지를 지금 보낸다(dequeue).
+  const first = sendNow && !text && !S.attach.length && S.cur ? live.get(S.cur)?.queue[0] : undefined;
+  if (first) return void hub.call("sendQueuedNow", S.cur!, first.id);
   if ((!text && !S.attach.length) || !S.cur) return;
   // /usage 는 CLI 처럼 대기열도 세션도 거치지 않고 바로: 왼쪽 프로필 팝업의 사용량을 연다. 하던 작업은 그대로 돈다.
   if (/^\/usage\s*$/.test(text) && !S.attach.length) {
