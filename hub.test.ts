@@ -352,8 +352,9 @@ test("title comes from the first message, rename wins, new chats inherit model a
   assert.equal(c.title, "첫 줄 제목");
   hub.rename(c.id, "  내 제목 ");
   assert.equal(c.title, "내 제목");
-  const d = hub.create({ cwd: tmp(), model: "opus", effort: "high", pin: hub.accounts[0].name, permissionMode: "plan" });
-  assert.deepEqual([d.model, d.effort, d.pin, d.permissionMode], ["opus", "high", hub.accounts[0].name, "plan"]);
+  const d = hub.create({ cwd: tmp(), model: "opus", effort: "high", pin: hub.accounts[1].name, permissionMode: "plan" });
+  assert.equal(d.account, hub.accounts[1].name); // 고정 계정으로 바로 시작
+  assert.deepEqual([d.model, d.effort, d.pin, d.permissionMode], ["opus", "high", hub.accounts[1].name, "plan"]);
   const e = hub.create({ cwd: tmp(), pin: "없는계정" });
   assert.deepEqual([e.model, e.effort, e.pin, e.permissionMode], ["auto", "", null, "default"]);
 });
