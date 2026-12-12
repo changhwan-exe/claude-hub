@@ -1,8 +1,8 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, protocol, Tray, Menu, nativeImage } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, protocol, Tray, Menu, nativeImage, screen } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg } from "./hub.ts";
+import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg, chatMarkdown } from "./hub.ts";
 import { ArtifactFiles, ImageFiles, mimeOf } from "./store.ts";
 import type { Api, Ask, AskReply, AskRequest, Chat, Events } from "./types.ts";
 
@@ -27,6 +27,7 @@ const ARTIFACT_CSP = [
 
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
+let titleOf = (_id: string) => ""; // 채팅 id → 제목(허브가 생기면 채운다). 알림 글에 쓴다
 let quitting = false; // false 면 창 닫기는 트레이로 숨기기
 // shortcut: 임시 단색 아이콘, 앱 아이콘 생기면 교체
 const TRAY_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGO4WR7+nxLMMGrAqAGjBgwXAwBbv6YfPBdm3gAAAABJRU5ErkJggg==";
@@ -35,7 +36,14 @@ if (!app.requestSingleInstanceLock()) app.exit(0); // quit 은 whenReady 가 돌
 app.on("second-instance", showWin);
 app.on("before-quit", () => (quitting = true));
 const asks = new Map<string, { req: Ask; resolve: (reply: AskReply) => void }>(); // 권한 질문 id → {req, resolve}
-const emit = (event: keyof Events, data: Events[keyof Events]) => win?.webContents.send(event, data);
+const emit = (event: keyof Events, data: Events[keyof Events]) => {
+  win?.webContents.send(event, data);
+  // 창을 보고 있지 않을 때 답이 끝나거나 질문이 오면 작업 표시줄 단추를 깜빡인다(창을 보면 멈춘다).
+  const done = event === "busy" && !(data as Events["busy"]).busy;
+  if (win?.isVisible() && !win.isFocused() && (event === "ask" || done)) win.flashFrame(true);
+  // 트레이에 숨겨 둔 동안에는 깜빡일 단추가 없어 풍선으로 알린다(질문 풍선은 ask 쪽에서 띄운다).
+  if (done && win && !win.isVisible()) tray?.displayBalloon({ title: "Claude Hub", content: `"${titleOf((data as Events["busy"]).id)}" 답변이 끝났습니다` });
+};
 // 화면이 부르는 채널. 이름·인자·결과가 types.ts 의 Api 와 어긋나면 컴파일 오류가 난다.
 // 파일이 있으면 JSON 으로 읽고, 없으면 fallback.
 const readJson = <T>(file: string, fallback: T): T => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : fallback);
@@ -94,6 +102,10 @@ app.whenReady().then(() => {
     return new Response(new Uint8Array(fs.readFileSync(file)), { headers: { "Content-Type": mimeOf(file), "Content-Security-Policy": ARTIFACT_CSP, "Access-Control-Allow-Origin": "*" } });
   });
   const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS.filter((x) => !added.some((a) => path.resolve(a.dir) === path.resolve(x.dir))), ...added.map((a) => ({ ...a, added: true }))] }); // 앱에서 추가한 폴더와 겹치면 추가한 쪽 이름을 쓴다(채팅이 그 이름을 가리킨다)
+  titleOf = (id) => {
+    const c = hub.find(id);
+    return c ? c.title || c.name : "";
+  };
 
   handle("state", () => ({
     chats: hub.chats,
@@ -138,21 +150,54 @@ app.whenReady().then(() => {
     hub.remove(id);
     if (id in drafts) (delete drafts[id], saveDrafts());
   });
+  handle("exportChat", async (id) => {
+    const c = hub.find(id);
+    if (!c) return null;
+    const name = `${(c.title || c.name).replace(/[\\/:*?"<>|]/g, "_").trim() || "chat"}.md`; // 파일 이름에 못 쓰는 글자는 _
+    const { filePath } = await dialog.showSaveDialog(win!, { defaultPath: path.join(app.getPath("documents"), name), filters: [{ name: "Markdown", extensions: ["md"] }] });
+    if (!filePath) return null;
+    fs.writeFileSync(filePath, chatMarkdown(c));
+    return filePath;
+  });
   handle("answer", (id, answer) => {
     asks.get(id)?.resolve(answer);
     asks.delete(id);
   });
 
+  // 창 크기·위치·확대 비율은 다음 실행에도 그대로. 저장된 자리가 지금 연결된 화면 밖이면(모니터를 뺐을 때) 기본 자리로.
+  const viewFile = path.join(app.getPath("userData"), "window.json");
+  let view: { bounds?: Electron.Rectangle; zoom?: number; max?: boolean } = {};
+  try {
+    view = readJson(viewFile, {}); // 깨져 있어도 앱은 기본 창으로 뜬다
+  } catch {}
+  const onScreen = (b?: Electron.Rectangle) => !!b && screen.getAllDisplays().some(({ workArea: d }) => b.x < d.x + d.width && b.x + b.width > d.x && b.y < d.y + d.height && b.y + b.height > d.y);
+  const saveView = () => win && fs.writeFileSync(viewFile, JSON.stringify({ bounds: win.getNormalBounds(), zoom: win.webContents.getZoomLevel(), max: win.isMaximized() }));
   win = new BrowserWindow({
     width: 1280,
     height: 860,
+    ...(onScreen(view.bounds) ? view.bounds : {}),
     title: "Claude Hub",
     backgroundColor: "#1b1b1a",
     webPreferences: { preload: path.join(app.getAppPath(), "preload.cjs") },
   });
+  if (view.max) win.maximize();
   win.removeMenu();
+  win.on("focus", () => win?.flashFrame(false));
+  win.webContents.on("did-finish-load", () => win?.webContents.setZoomLevel(view.zoom ?? 0));
+  // 메뉴를 없애서 사라진 확대 단축키: Ctrl+= 크게, Ctrl+- 작게, Ctrl+0 원래대로.
+  win.webContents.on("before-input-event", (e, input) => {
+    if (input.type !== "keyDown" || !input.control || input.alt) return;
+    const wc = win!.webContents;
+    const step = { "=": 0.5, "+": 0.5, "-": -0.5 }[input.key];
+    if (step) wc.setZoomLevel(Math.min(3, Math.max(-3, wc.getZoomLevel() + step)));
+    else if (input.key === "0") wc.setZoomLevel(0);
+    else return;
+    e.preventDefault();
+    saveView();
+  });
   lockNav(win); // 답변 속 링크는 기본 브라우저로
   win.on("close", (e) => {
+    saveView();
     if (quitting) return;
     e.preventDefault();
     win?.hide();
@@ -160,6 +205,7 @@ app.whenReady().then(() => {
   tray = new Tray(nativeImage.createFromDataURL(TRAY_ICON));
   tray.setToolTip("Claude Hub");
   tray.on("click", showWin);
+  tray.on("balloon-click", showWin);
   tray.setContextMenu(Menu.buildFromTemplate([{ label: "열기", click: showWin }, { label: "종료", click: () => ((quitting = true), app.quit()) }]));
   win.loadFile("index.html");
 });

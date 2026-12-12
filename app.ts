@@ -21,6 +21,8 @@ interface Els {
   mcpAll: HTMLButtonElement;
   stop: HTMLButtonElement;
   title: HTMLInputElement;
+  search: HTMLInputElement;
+  findq: HTMLInputElement;
   addName: HTMLInputElement;
   addDir: HTMLInputElement;
   input: HTMLTextAreaElement;
@@ -38,6 +40,7 @@ interface Els {
   zoomFrame: HTMLIFrameElement;
   zoomClose: HTMLButtonElement;
   attachBtn: HTMLButtonElement;
+  toBottom: HTMLButtonElement;
   file: HTMLInputElement;
 }
 const $ = <K extends string>(id: K) => document.getElementById(id) as K extends keyof Els ? Els[K] : HTMLElement;
@@ -107,7 +110,7 @@ const questionsOf = (a: Ask) => a.input.questions as Question[];
 async function init() {
   const st = await hub.call("state");
   st.chats.forEach((c) => S.chats.set(c.id, c));
-  st.busy.forEach((id) => S.busy.add(id));
+  st.busy.forEach((id) => (S.busy.add(id), busySince.set(id, Date.now())));
   st.asks.forEach((a) => S.asks.set(a.id, a));
   S.accounts = st.accounts;
   S.drafts = st.drafts;
@@ -138,15 +141,19 @@ hub.on("chat", (c) => {
 });
 hub.on("removed", (id) => {
   S.chats.delete(id);
+  S.unread.delete(id);
+  delete S.drafts[id];
   if (S.cur === id) select(null);
   renderList();
 });
+const busySince = new Map<string, number>(); // 채팅 id → 작업을 시작한 시각(경과 시간 표시용)
 hub.on("busy", ({ id, busy }) => {
   busy ? S.busy.add(id) : S.busy.delete(id);
+  busy ? busySince.has(id) || busySince.set(id, Date.now()) : (busySince.delete(id), stopping.delete(id));
   // 끝났는데 그 채팅을 보고 있지 않으면 안 읽음. 한도로 곧바로 이어 시작하면(busy 다시 true) 취소.
   !busy && (id !== S.cur || !document.hasFocus()) ? S.unread.add(id) : S.unread.delete(id);
   renderList();
-  if (id === S.cur) renderComposer();
+  if (id === S.cur) renderComposer(), renderMsgs();
 });
 hub.on("accounts", (a) => {
   S.accounts = a;
@@ -170,22 +177,46 @@ function lastLine(c: Chat) {
   return "새 채팅";
 }
 
+// 목록의 상태 표시. 모양만으로는 뜻을 알기 어려워 마우스를 올리면 글로 보이고, 화면 읽기 프로그램도 읽는다.
+const WAIT_MARK = '<span class="wait" title="답을 기다리는 질문·승인이 있어요">⚠</span>';
+const NEW_MARK = '<span class="new" title="안 읽은 답변이 있어요">●</span>';
+const BUSY_MARK = '<span class="dot" title="작업 중"></span>';
+
+// 마지막 활동 시각: 오늘이면 "14:05", 아니면 "12/3". 시각이 기록되기 전 메시지뿐이면 비운다.
+function lastAt(c: Chat) {
+  const at = c.messages.findLast((m) => m.at)?.at;
+  if (!at) return "";
+  const d = new Date(at);
+  const today = d.toDateString() === new Date().toDateString();
+  return `<time title="${d.toLocaleString()}">${today ? clock(at) : `${d.getMonth() + 1}/${d.getDate()}`}</time>`;
+}
+
 function chatRow(c: Chat) {
   const unread = S.unread.has(c.id);
-  return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button"${unread ? ' aria-label="안 읽은 답변 있음"' : ""}>
-    <span class="name" title="${esc(chatTitle(c))}">${isWaiting(c) ? "⚠ " : ""}${unread ? '<span class="new" aria-hidden="true">●</span> ' : ""}${esc(chatTitle(c))}</span>${S.busy.has(c.id) ? '<span class="dot" title="작업 중"></span>' : "<span></span>"}
-    <span class="sub">${esc(lastLine(c))}</span></div>`;
+  const states = [isWaiting(c) && "질문 대기", unread && "안 읽은 답변", S.busy.has(c.id) && "작업 중"].filter(Boolean).join(", ");
+  return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button" aria-label="${esc(chatTitle(c))}${states ? ` (${states})` : ""}">
+    <span class="name" title="${esc(chatTitle(c))}">${isWaiting(c) ? `${WAIT_MARK} ` : ""}${unread ? `${NEW_MARK} ` : ""}${esc(chatTitle(c))}</span>${S.busy.has(c.id) ? BUSY_MARK : "<span></span>"}
+    <span class="sub"><span class="lt">${esc(lastLine(c))}</span>${lastAt(c)}</span></div>`;
 }
 
 // 채팅을 폴더(cwd) 단위로 묶어 보여 준다. 묶음은 접을 수 있고, 접힌 묶음 머리에 안 읽음·질문·작업 중 표시가 올라온다.
+// 검색어가 제목·폴더·내가 한 말·답변 중 하나에 들어 있는 채팅(대소문자 무시).
+function matches(c: Chat, q: string) {
+  const has = (t: string) => t.toLowerCase().includes(q);
+  return has(chatTitle(c)) || has(c.cwd) || c.messages.some((m) => (m.role === "user" || m.role === "assistant") && has(m.text));
+}
+
 function renderList() {
+  document.title = S.unread.size ? `(${S.unread.size}) Claude Hub` : "Claude Hub"; // 작업 표시줄에서도 안 읽은 채팅 수가 보이게
+  const q = $("search").value.trim().toLowerCase();
   const groups = new Map<string, Chat[]>();
-  for (const c of S.chats.values()) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  for (const c of S.chats.values()) if (!q || matches(c, q)) groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  if (q && !groups.size) return void ($("list").innerHTML = `<p class="none">찾는 채팅이 없어요: ${esc(q)}</p>`);
   $("list").innerHTML = [...groups]
     .map(([cwd, cs]) => {
-      const closed = S.collapsed.has(cwd);
+      const closed = !q && S.collapsed.has(cwd); // 검색 중에는 접은 묶음도 펼쳐 보여 준다
       const flags = closed
-        ? `${cs.some(isWaiting) ? "⚠" : ""}${cs.some((c) => S.unread.has(c.id)) ? '<span class="new" aria-hidden="true">●</span>' : ""}${cs.some((c) => S.busy.has(c.id)) ? '<span class="dot" title="작업 중"></span>' : ""}`
+        ? `${cs.some(isWaiting) ? WAIT_MARK : ""}${cs.some((c) => S.unread.has(c.id)) ? NEW_MARK : ""}${cs.some((c) => S.busy.has(c.id)) ? BUSY_MARK : ""}`
         : "";
       return `<div class="grp"><div class="gh">
         <button class="gt" data-fold="${esc(cwd)}" aria-expanded="${!closed}" title="${esc(cwd)}"><span class="caret" aria-hidden="true">▾</span><span class="fn">${esc(folderName(cwd))}</span>${flags}</button>
@@ -267,7 +298,7 @@ function renderAccounts() {
   $("refreshUse").disabled = S.usageLoading;
   $("accList").innerHTML = S.accounts
     .map((a, i) => {
-      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${clock(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
+      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${when(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
       const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}">로그인</button>`;
       const toMain = i === 0 ? "" : `<button data-main="${esc(a.name)}" title="이 계정을 먼저 쓰도록 메인으로 지정">메인으로</button>`;
       return `<div class="acard ${i === 0 ? "ismain" : ""}">
@@ -283,13 +314,24 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 const imgsHtml = (ids: string[] | undefined, alt: string) => (ids?.length ? `<div class="imgs">${ids.map((id) => `<img data-img="${esc(id)}" alt="${alt}" tabindex="0">`).join("")}</div>` : "");
 
-function msgHtml(m: Message): string {
+// 화면 갱신은 메시지가 하나 늘 때마다 채팅 전체를 다시 그린다. 답변 글은 한 번 기록되면 안 바뀌므로 마크다운·문법 색 결과를 글 기준으로 재사용한다.
+const mdCache = new Map<string, string>();
+function md(text: string) {
+  let html = mdCache.get(text);
+  if (html === undefined) {
+    if (mdCache.size > 3000) mdCache.clear(); // shortcut: 넘치면 통째로 비운다. 아주 긴 채팅을 여럿 오가며 느려지면 LRU 로
+    mdCache.set(text, (html = marked.parse(text)));
+  }
+  return html;
+}
+
+function msgHtml(m: Message, i: number): string {
   const imgs = imgsHtml(m.images, "첨부 이미지");
   switch (m.role) {
     case "user":
-      return `<div class="m user">${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
+      return `<div class="m user"${m.at ? ` title="${when(m.at)}"` : ""}>${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
     case "assistant":
-      return `<div class="m assistant">${marked.parse(m.text)}</div>`;
+      return `<div class="m assistant">${md(m.text)}<button type="button" class="copymsg" data-copymsg="${i}" aria-label="답변 복사 (마크다운)">복사</button></div>`;
     case "tool":
       return toolHtml(m);
     case "thinking":
@@ -371,7 +413,7 @@ function turnHtml(m: Message): string {
   if (!t) return `<div class="m turn">${esc(m.text)}</div>`;
   const acc = S.accounts.find((x) => x.name === m.account);
   const hue = [...(m.account ?? "")].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  return `<div class="m turn"><span>${t.ms >= 10000 ? Math.round(t.ms / 1000) : (t.ms / 1000).toFixed(1)}초</span><span>입력 ${tok(t.inTokens)} · 출력 ${tok(t.outTokens)}</span>${t.costUsd !== null ? `<span title="구독 계정은 API 요금으로 환산한 값이에요">≈$${t.costUsd.toFixed(2)}</span>` : ""}${m.account ? `<span class="acc"><i style="--c:hsl(${hue} 60% 55%)"></i>${esc(acc?.id ?? m.account)}</span>` : ""}</div>`;
+  return `<div class="m turn">${m.at ? `<time title="${new Date(m.at).toLocaleString()}">${when(m.at)}</time>` : ""}<span>${t.ms >= 10000 ? Math.round(t.ms / 1000) : (t.ms / 1000).toFixed(1)}초</span><span>입력 ${tok(t.inTokens)} · 출력 ${tok(t.outTokens)}</span>${t.costUsd !== null ? `<span title="구독 계정은 API 요금으로 환산한 값이에요">≈$${t.costUsd.toFixed(2)}</span>` : ""}${m.account ? `<span class="acc"><i style="--c:hsl(${hue} 60% 55%)"></i>${esc(acc?.id ?? m.account)}</span>` : ""}</div>`;
 }
 
 // 앱이 복사해 둔 아티팩트는 hub-artifact:// 로 읽는다. 버전이 바뀌면 주소가 달라져서 다시 불러온다.
@@ -424,10 +466,45 @@ function renderMsgs() {
   const box = $("msgs");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const asks = [...S.asks.values()].filter((a) => a.chatId === S.cur).map((a) => (a.toolName === "AskUserQuestion" ? questionHtml(a) : a.toolName === "ExitPlanMode" ? planAskHtml(a) : toolAskHtml(a)));
-  patch(box, [...c.messages.map(msgHtml), ...asks]);
+  // 질문 카드의 "기타" 칸에 쓰는 중이면, 카드가 다시 그려져도 커서를 그 자리로 돌려놓는다.
+  const typing = document.activeElement instanceof HTMLInputElement && box.contains(document.activeElement) && document.activeElement.matches("[data-other]") ? document.activeElement : null;
+  const fs = typing?.closest<HTMLElement>("fieldset[data-qid]");
+  const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const;
+  const working = S.busy.has(c.id) ? ['<div class="m working" role="status"><span class="dot" aria-hidden="true"></span>작업 중 <span data-elapsed aria-hidden="true"></span></div>'] : [];
+  patch(box, [...c.messages.map(msgHtml), ...working, ...asks]);
+  tickElapsed();
+  if (typing && fs && !typing.isConnected) {
+    const again = box.querySelector<HTMLInputElement>(`fieldset[data-qid="${fs.dataset.qid}"][data-qi="${fs.dataset.qi}"] [data-other]`);
+    again?.focus();
+    again?.setSelectionRange(...caret);
+  }
   loadImages(box);
   if (atBottom) box.scrollTop = box.scrollHeight;
+  renderToBottom();
 }
+
+// "작업 중" 줄의 경과 시간. 줄 html 은 그대로 두고 숫자만 바꾼다(patch 가 갈아 끼우지 않게).
+function tickElapsed() {
+  const el = $("msgs").querySelector<HTMLElement>("[data-elapsed]");
+  const t0 = S.cur ? busySince.get(S.cur) : undefined;
+  if (!el || !t0) return;
+  const s = Math.floor((Date.now() - t0) / 1000);
+  el.textContent = s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`;
+}
+setInterval(tickElapsed, 1000);
+
+// 맨 아래가 안 보일 때만 "맨 아래로". 이 채팅에 답을 기다리는 질문·승인이 있으면 그걸 알린다(아래에 붙어 있어 놓치기 쉽다).
+function renderToBottom() {
+  const box = $("msgs");
+  const away = !box.hidden && box.scrollHeight - box.scrollTop - box.clientHeight >= 80;
+  const asking = [...S.asks.values()].some((a) => a.chatId === S.cur);
+  const btn = $("toBottom");
+  btn.hidden = !away;
+  btn.classList.toggle("ask", asking);
+  btn.textContent = asking ? "⚠ 답을 기다리는 질문 ↓" : "↓ 맨 아래로";
+}
+$("msgs").onscroll = renderToBottom;
+$("toBottom").onclick = () => $("msgs").scrollTo({ top: $("msgs").scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 
 // Claude 의 할 일 목록: 채팅 위에 고정. 완료 ✓ · 진행 중 ▸ · 대기 ○.
 function renderTodos() {
@@ -446,9 +523,11 @@ function renderTodos() {
 
 // 메시지 안의 버튼·그림 클릭: 코드 복사, 이미지 확대, 아티팩트(크게 보기·앱 안 창). 처리했으면 true.
 function richClick(t: HTMLElement): boolean {
-  const copy = t.closest<HTMLElement>("[data-copy]");
+  const copy = t.closest<HTMLElement>("[data-copy], [data-copymsg]");
   if (copy) {
-    navigator.clipboard.writeText(copy.parentElement?.querySelector("code")?.textContent ?? "").then(() => {
+    const i = copy.dataset.copymsg;
+    const txt = i !== undefined ? (curChat()?.messages[Number(i)]?.text ?? "") : (copy.parentElement?.querySelector("code")?.textContent ?? "");
+    navigator.clipboard.writeText(txt).then(() => {
       copy.textContent = "복사됨";
       setTimeout(() => (copy.textContent = "복사"), 1200);
     });
@@ -551,14 +630,32 @@ function renderMeta() {
   const now = S.accounts.find((a) => a.name === c.account);
   $("acct").innerHTML =
     `<option value="">자동 · 지금 ${esc(now?.id ?? c.account)}</option>` +
-    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? " (한도)" : ""}</option>`).join("");
+    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? ` (한도 · ${when(a.limitedUntil)} 풀림)` : ""}</option>`).join("");
   $("acct").value = c.pin ?? "";
 }
 
+const stopping = new Set<string>(); // 중단을 눌렀고 아직 멈추지 않은 채팅
 function renderComposer() {
   const busy = !!S.cur && S.busy.has(S.cur);
   $("stop").hidden = !busy;
+  const asked = !!S.cur && stopping.has(S.cur);
+  $("stop").disabled = asked;
+  $("stop").textContent = asked ? "중단 중…" : "중단";
 }
+
+// 화면 아래 잠깐 뜨는 알림(작업을 막는 alert 대신). 누르면 바로 닫힌다. bad 면 경고색에 더 오래.
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(msg: string, bad = false) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.toggle("bad", bad);
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), bad ? 10_000 : 4000);
+}
+$("toast").onclick = () => ($("toast").hidden = true);
+// 메인 프로세스 호출이 실패해도 조용히 묻히지 않게.
+window.addEventListener("unhandledrejection", (e) => toast(`오류: ${e.reason instanceof Error ? e.reason.message : String(e.reason)}`, true));
 
 // 창으로 돌아오면 보고 있던 채팅은 읽은 것으로.
 window.onfocus = () => {
@@ -566,9 +663,12 @@ window.onfocus = () => {
 };
 
 function select(id: string | null) {
-  if (id !== S.cur && S.attach.length) {
-    S.attach = []; // 다른 채팅으로 첨부가 딸려 가지 않게
-    renderAttach();
+  if (id !== S.cur) {
+    $("findbar").hidden = true;
+    if (S.attach.length) {
+      S.attach = []; // 다른 채팅으로 첨부가 딸려 가지 않게
+      renderAttach();
+    }
   }
   closeSlash();
   S.cur = id;
@@ -576,6 +676,7 @@ function select(id: string | null) {
   const c = curChat();
   $("empty").hidden = !!c;
   for (const el of ["msgs", "composer"]) $(el).hidden = !c;
+  $("toBottom").hidden = true;
   document.querySelector("header")!.hidden = !c;
   $("todos").hidden = true; // 이 채팅에 할 일이 있으면 renderMeta 가 다시 보인다
   renderList();
@@ -589,6 +690,7 @@ function select(id: string | null) {
   renderMeta();
   renderMsgs();
   renderComposer();
+  fitInput(); // 보이게 된 뒤라야 높이를 잴 수 있다
   $("msgs").scrollTop = $("msgs").scrollHeight;
   $("input").focus();
 }
@@ -636,7 +738,86 @@ $("list").onkeydown = (e) => {
   if (e.key === "Enter" && t.classList.contains("chat") && t.dataset.id) select(t.dataset.id);
 };
 
-const loginAccount = (name: string) => hub.call("loginAccount", name).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
+// 목록에 보이는 채팅 순서(접힌 묶음·검색에서 빠진 채팅은 없음).
+const visibleChats = () => [...$("list").querySelectorAll<HTMLElement>(".chat")].map((el) => el.dataset.id!);
+
+$("search").oninput = () => renderList();
+$("search").onkeydown = (e) => {
+  if (e.key === "Escape") {
+    $("search").value = "";
+    renderList();
+    if (S.cur) $("input").focus();
+  }
+  if (e.key === "Enter") {
+    const first = visibleChats()[0];
+    if (first) select(first);
+  }
+};
+
+// ---- 이 채팅에서 찾기(Ctrl+F). 찾은 곳을 선택하고 그 자리로 스크롤한다 ----
+// window.find 는 비표준이지만 Chromium(Electron)에서 동작한다. 문서 전체(사이드바, 찾기 칸 자신)를 훑어서 대화 안에 걸릴 때까지 넘긴다.
+const winFind = (q: string, back: boolean) => (window as unknown as { find(q: string, cs: boolean, back: boolean, wrap: boolean): boolean }).find(q, false, back, true);
+function findIn(back = false) {
+  const q = $("findq").value;
+  $("findn").textContent = "";
+  if (!q) return;
+  for (let i = 0; i < 300; i++) {
+    if (!winFind(q, back)) break;
+    const n = getSelection()?.anchorNode;
+    if (n && $("msgs").contains(n)) return void n.parentElement?.scrollIntoView({ block: "center" });
+  }
+  getSelection()?.removeAllRanges();
+  $("findn").textContent = "없음";
+}
+function openFind() {
+  if (!S.cur) return;
+  $("findbar").hidden = false;
+  $("findq").focus();
+  $("findq").select();
+}
+function closeFind() {
+  $("findbar").hidden = true;
+  getSelection()?.removeAllRanges();
+}
+$("findq").oninput = () => {
+  getSelection()?.collapse($("msgs"), 0); // 글자를 바꾸면 처음부터 다시 찾는다
+  findIn();
+};
+$("findq").onkeydown = (e) => {
+  if (e.key === "Enter" && !e.isComposing) findIn(e.shiftKey);
+  if (e.key === "Escape") (closeFind(), $("input").focus());
+};
+$("findNext").onclick = () => findIn();
+$("findPrev").onclick = () => findIn(true);
+$("findClose").onclick = closeFind;
+
+// 단축키: Ctrl+K 검색, Ctrl+N 이 폴더에 새 채팅, Ctrl+Shift+N 폴더 골라 새 채팅, Alt+↑↓ 목록의 이전·다음 채팅.
+document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey && !e.altKey && k === "f") {
+    e.preventDefault();
+    openFind();
+  } else if (e.ctrlKey && !e.altKey && k === "k") {
+    e.preventDefault();
+    $("search").focus();
+    $("search").select();
+  } else if (e.ctrlKey && !e.altKey && k === "n") {
+    e.preventDefault();
+    (e.shiftKey || !S.cur ? $("new") : $("newHere")).click();
+  } else if (S.cur && e.target === document.body && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    $("input").focus(); // 대화를 읽다가(포커스 없음) 바로 치면 입력창으로. 이번 글자도 입력창에 들어간다
+  } else if (e.altKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && !(e.target instanceof HTMLSelectElement)) {
+    // 선택 상자에서 Alt+↓ 는 목록 열기라 건드리지 않는다
+    const ids = visibleChats();
+    if (!ids.length) return;
+    e.preventDefault();
+    const i = S.cur ? ids.indexOf(S.cur) : -1;
+    select(ids[i < 0 ? 0 : (i + (e.key === "ArrowDown" ? 1 : ids.length - 1)) % ids.length]);
+  }
+});
+
+const loginAccount = (name: string) => hub.call("loginAccount", name).then((r) => r.ok || toast(`로그인 실패\n${r.output}`, true));
 $("refreshUse").onclick = loadUsage;
 $("accList").onclick = (e) => {
   const t = e.target as HTMLButtonElement;
@@ -810,6 +991,7 @@ const dropAsk = (id: string) => {
   S.asks.delete(id);
   renderMsgs();
   renderList();
+  $("input").focus(); // 답한 카드가 사라지며 포커스를 잃지 않게
 };
 
 // ---- 입력창: 이미지 첨부(붙여넣기·끌어다 놓기·버튼) ----
@@ -820,10 +1002,16 @@ function renderAttach() {
 }
 async function addFiles(files: Iterable<File>) {
   for (const f of files) {
-    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue;
-    if (S.attach.length >= 5) return void alert("이미지는 한 번에 5장까지 보낼 수 있어요.");
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) {
+      toast(`${f.name || "이 파일"} 은 첨부할 수 없어요. 이미지(PNG·JPEG·GIF·WebP)만 보낼 수 있어요.`);
+      continue;
+    }
+    if (S.attach.length >= 5) {
+      toast("이미지는 한 번에 5장까지 보낼 수 있어요.");
+      break;
+    }
     if (f.size > 5 * 1024 * 1024) {
-      alert(`${f.name || "이미지"} 가 5MB 를 넘어서 보낼 수 없어요.`);
+      toast(`${f.name || "이미지"} 가 5MB 를 넘어서 보낼 수 없어요.`);
       continue;
     }
     const url = await new Promise<string>((ok) => {
@@ -852,10 +1040,13 @@ $("input").onpaste = (e) => {
   e.preventDefault();
   addFiles(files);
 };
-// 창 어디에 놓아도 파일이 열리지 않게(창이 그 파일로 넘어가 버리지 않게) 막고, 이미지는 첨부한다.
+// 창 어디에 놓아도 파일이 열리지 않게(창이 그 파일로 넘어가 버리지 않게) 막는다. 폴더면 그 폴더에 새 채팅, 아니면 이미지 첨부.
 document.addEventListener("dragover", (e) => e.preventDefault());
 document.addEventListener("drop", (e) => {
   e.preventDefault();
+  const dir = [...(e.dataTransfer?.items ?? [])].find((it) => it.webkitGetAsEntry()?.isDirectory)?.getAsFile();
+  const cwd = dir && hub.pathOf(dir);
+  if (cwd) return void newChat(cwd);
   if (S.cur) addFiles([...(e.dataTransfer?.files ?? [])]);
 });
 
@@ -945,10 +1136,20 @@ $("input").onkeydown = (e) => {
     e.preventDefault();
     $("composer").requestSubmit();
   }
+  // 빈 입력창에서 ↑: 이 채팅에서 내가 마지막으로 보낸 글을 다시 불러온다(고쳐 보내기용, CLI 처럼).
+  if (e.key === "ArrowUp" && !$("input").value && !e.isComposing) {
+    const last = curChat()?.messages.findLast((m) => m.role === "user" && !m.from && m.text !== "(이미지)");
+    if (!last) return;
+    e.preventDefault();
+    $("input").value = last.text;
+    fitInput();
+    saveDraft();
+  }
 };
+// 입력창 높이를 글 줄 수에 맞춘다(최대 높이는 CSS).
 function fitInput() {
   $("input").style.height = "";
-  $("input").style.height = `${$("input").scrollHeight + $("input").offsetHeight - $("input").clientHeight}px`; // 테두리만큼 더해야 한 줄일 때 스크롤이 안 생긴다
+  if ($("input").value) $("input").style.height = `${$("input").scrollHeight + $("input").offsetHeight - $("input").clientHeight}px`; // 테두리만큼 더해야 한 줄일 때 스크롤이 안 생긴다
 }
 // 쓰는 글을 이 채팅 몫으로 보관한다(메인이 바로 파일에 쓴다).
 function saveDraft() {
@@ -965,10 +1166,22 @@ $("input").oninput = () => {
   slashSel = 0;
   updateSlash();
 };
-$("stop").onclick = () => S.cur && hub.call("stop", S.cur);
+$("exportBtn").onclick = async () => {
+  if (!S.cur) return;
+  const file = await hub.call("exportChat", S.cur);
+  if (file) toast(`저장했어요: ${file}`);
+};
+$("stop").onclick = () => {
+  if (!S.cur) return;
+  const id = S.cur;
+  stopping.add(id);
+  renderComposer();
+  hub.call("stop", id);
+  setTimeout(() => stopping.delete(id) && renderComposer(), 10_000); // 10초 안에 안 멈추면 다시 누를 수 있게
+};
 $("del").onclick = () => {
   const c = curChat();
-  if (c && confirm(`"${c.name}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
+  if (c && confirm(`"${chatTitle(c)}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
 };
 
 init();

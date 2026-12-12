@@ -44,6 +44,7 @@ export interface Message {
   level?: NoticeLevel;
   artifact?: ArtifactInfo;
   account?: string; // 이 메시지를 쓴(답한) 계정 이름
+  at?: number; // 기록한 시각(ms). 이 필드가 생기기 전 채팅에는 없다
 }
 
 import type { PermissionMode } from "@anthropic-ai/claude-agent-sdk";
@@ -155,6 +156,7 @@ export interface Api {
   openAppWindow: (url: string) => void;
   stop: (chatId: string) => void;
   remove: (chatId: string) => void;
+  exportChat: (chatId: string) => string | null; // 저장한 파일 경로, 취소하면 null
   answer: (askId: string, reply: AskReply) => void;
 }
 
@@ -170,4 +172,5 @@ export interface Events {
 export interface HubBridge {
   call: <K extends keyof Api>(name: K, ...args: Parameters<Api[K]>) => Promise<Awaited<ReturnType<Api[K]>>>;
   on: <K extends keyof Events>(event: K, fn: (data: Events[K]) => void) => void;
+  pathOf: (file: File) => string; // 끌어다 놓은 파일·폴더의 경로(모르면 "")
 }

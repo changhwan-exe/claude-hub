@@ -48,6 +48,9 @@
   #new { margin: 14px; background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   #new:hover { filter: brightness(1.08); }
   #list { flex: 1; overflow-y: auto; padding: 0 8px; }
+  #search { margin: 0 14px 10px; font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  #search:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #list .none { color: var(--dim); font-size: 14px; padding: 8px 10px; margin: 0; }
   /* 채팅 목록: 폴더(프로젝트) 단위 묶음 > 채팅(제목 + 마지막 메시지 한 줄) */
   .grp { margin-bottom: 6px; }
   .gh { display: flex; align-items: center; gap: 4px; padding: 2px 4px; color: var(--dim); }
@@ -64,7 +67,10 @@
   .chat .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat.unread .name { color: var(--accent); }
   .chat .new { font-size: 12px; }
-  .chat .sub { grid-column: 1 / -1; color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wait { color: var(--warn); }
+  .chat .sub { grid-column: 1 / -1; color: var(--dim); font-size: 14px; display: flex; gap: 8px; min-width: 0; }
+  .chat .sub .lt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .chat .sub time { flex: none; font-size: 12px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; animation: pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
   @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
@@ -150,6 +156,9 @@
   #composer { padding: 12px 24px 18px; display: flex; gap: 8px; max-width: 908px; width: 100%; margin: 0 auto; }
   textarea { flex: 1; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 46px; max-height: 200px; }
   #empty { margin: auto; color: var(--dim); text-align: center; }
+  #empty .keys { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 18px auto 0; width: max-content; text-align: left; font-size: 14px; }
+  #empty dt { font: 13px Consolas, monospace; color: var(--text); background: var(--chip); border-radius: 6px; padding: 1px 8px; justify-self: end; }
+  #empty dd { margin: 0; }
   [hidden] { display: none !important; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(560px, 90vw); }
   dialog::backdrop { background: var(--backdrop); }
@@ -189,6 +198,8 @@
   .m.thinking .tx { white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 10px; margin-top: 4px; }
   .m.notice { font-size: 14px; color: var(--dim); text-align: center; white-space: pre-wrap; }
   .m.notice.warning { color: var(--warn); } .m.notice.suggestion { color: var(--accent); }
+  .m.working { font-size: 14px; color: var(--dim); display: flex; gap: 8px; align-items: center; }
+  .m.working .dot { flex: none; }
   .m.turn { font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; margin-top: -6px; }
   .m.turn .acc { display: inline-flex; gap: 5px; align-items: center; }
   .m.turn .acc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
@@ -217,6 +228,10 @@
   .code { position: relative; }
   .code .copy { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 1px 8px; background: var(--panel); opacity: 0; }
   .code:hover .copy, .code .copy:focus-visible { opacity: 1; }
+  /* 답변 전체 복사: 답변에 마우스를 올리거나 Tab 으로 갔을 때만 보인다 */
+  .m.assistant { position: relative; }
+  .m.assistant .copymsg { position: absolute; right: -6px; bottom: -22px; font-size: 12px; padding: 0 8px; color: var(--dim); border-color: transparent; opacity: 0; }
+  .m.assistant:hover .copymsg, .m.assistant .copymsg:focus-visible { opacity: 1; }
   .hljs-keyword, .hljs-doctag, .hljs-selector-tag, .hljs-meta .hljs-keyword { color: var(--hl-kw); }
   .hljs-string, .hljs-regexp, .hljs-addition { color: var(--hl-str); }
   .hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--hl-num); }
@@ -236,11 +251,22 @@
   #slash .nm small { color: var(--dim); }
   #slash .ds { color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #slash .pad { padding: 8px 12px; margin: 0; }
+  /* 스크롤을 올려 둔 동안 아래에 뜨는 "맨 아래로"(질문이 기다리면 경고색). 높이만큼 위로 당겨 자리를 차지하지 않는다 */
+  #toBottom { align-self: center; height: 36px; margin: -44px 0 8px; padding: 0 16px; font-size: 14px; border-radius: 999px; background: var(--panel); box-shadow: 0 4px 14px rgb(0 0 0 / .3); position: relative; z-index: 3; }
+  #toast { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); max-width: min(640px, 80vw); max-height: 40vh; overflow: auto; z-index: 20; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; font-size: 15px; white-space: pre-wrap; box-shadow: 0 8px 28px rgb(0 0 0 / .4); cursor: pointer; }
+  #toast.bad { border-color: var(--warn); }
+  #findbar { display: flex; gap: 6px; align-items: center; padding: 6px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  #findbar input { flex: 0 1 320px; font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; }
+  #findbar input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #findbar button { padding: 2px 10px; }
+  #findn { color: var(--dim); font-size: 14px; min-width: 3em; }
+  #toBottom.ask { background: var(--warn); border-color: var(--warn); color: var(--on-warn); font-weight: 700; }
 </style>
 </head>
 <body>
   <aside>
-    <button id="new">+ 새 채팅 (폴더 선택)</button>
+    <button id="new" title="Ctrl+Shift+N">+ 새 채팅 (폴더 선택)</button>
+    <input id="search" type="search" placeholder="채팅 검색 (Ctrl+K)" aria-label="채팅 검색: 제목·폴더·대화 내용" aria-controls="list" spellcheck="false">
     <nav id="list" aria-label="채팅 목록"></nav>
     <section id="accounts" aria-label="계정 상태">
       <div id="accPop" role="dialog" aria-label="모든 계정" hidden>
@@ -252,24 +278,28 @@
     </section>
   </aside>
   <main>
-    <div id="empty">왼쪽에서 채팅을 고르거나 새로 만드세요.</div>
+    <div id="empty"><p>왼쪽에서 채팅을 고르거나 새로 만드세요.</p>
+      <dl class="keys"><dt>Ctrl+Shift+N</dt><dd>폴더 골라 새 채팅 (폴더를 창에 끌어다 놓아도 돼요)</dd><dt>Ctrl+N</dt><dd>보던 폴더에 새 채팅</dd><dt>Ctrl+K</dt><dd>채팅 검색</dd><dt>Ctrl+F</dt><dd>이 채팅에서 찾기</dd><dt>Alt+↑ / ↓</dt><dd>이전·다음 채팅</dd><dt>Shift+Tab</dt><dd>권한 모드 바꾸기 (입력창)</dd><dt>/</dt><dd>명령 목록 (입력창)</dd><dt>↑</dt><dd>마지막 보낸 글 (빈 입력창)</dd><dt>Ctrl+= / Ctrl+-</dt><dd>글자 크게·작게 (Ctrl+0 원래대로)</dd></dl></div>
     <header hidden>
-      <div class="hrow"><input id="title" aria-label="채팅 제목 (고쳐 쓸 수 있음)" maxlength="80" spellcheck="false"><button id="newHere" title="이 폴더에서 새 채팅 시작">+ 새 채팅</button><button id="del">삭제</button></div>
+      <div class="hrow"><input id="title" aria-label="채팅 제목 (고쳐 쓸 수 있음)" maxlength="80" spellcheck="false"><button id="newHere" title="이 폴더에서 새 채팅 시작 (Ctrl+N)">+ 새 채팅</button><button id="exportBtn" type="button" title="이 대화를 마크다운 파일로 저장">내보내기</button><button id="del">삭제</button></div>
       <div class="hrow"><span class="meta" id="meta"></span>
         <select id="acct" aria-label="이 채팅의 계정" title="이 채팅이 쓸 계정. 자동은 한도에 걸리면 다음 계정으로 옮기고, 고정은 그 계정만 써서 한도가 풀릴 때까지 기다립니다"></select><select id="model" aria-label="모델"></select><select id="effort" aria-label="노력"></select><select id="perm" aria-label="권한 모드" title="도구 사용 권한. 입력창에서 Shift+Tab 으로 바꿉니다"></select></div>
     </header>
+    <div id="findbar" role="search" hidden><input id="findq" type="text" placeholder="이 채팅에서 찾기" aria-label="이 채팅에서 찾기 (Enter 다음, Shift+Enter 이전, Esc 닫기)" spellcheck="false"><span id="findn" role="status"></span><button id="findPrev" type="button" aria-label="이전 찾기" title="이전 (Shift+Enter)">↑</button><button id="findNext" type="button" aria-label="다음 찾기" title="다음 (Enter)">↓</button><button id="findClose" type="button" aria-label="찾기 닫기" title="닫기 (Esc)">✕</button></div>
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
+    <button id="toBottom" type="button" hidden></button>
     <form id="composer" hidden>
       <div id="attach" hidden></div>
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
       <button id="attachBtn" type="button" title="이미지 첨부 (붙여넣기·끌어다 놓기도 돼요)" aria-label="이미지 첨부">🖼</button>
       <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
-      <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
+      <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령, ↑ 로 마지막 글)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
       <button id="send">보내기</button>
       <button id="stop" type="button" hidden>중단</button>
     </form>
   </main>
+  <div id="toast" role="status" hidden></div>
   <dialog id="settings" aria-labelledby="setTitle">
     <h2 id="setTitle">설정</h2>
     <h3>테마</h3>
