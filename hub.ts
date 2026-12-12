@@ -356,6 +356,10 @@ export class Hub {
     this.edit(chatId, (chat) => (chat.title = String(title ?? "").trim().slice(0, 80)));
   }
 
+  setArchived(chatId: string, on: boolean) {
+    this.edit(chatId, (chat) => (chat.archived = on || undefined));
+  }
+
   // 채팅을 찾아 fn 으로 고치고 저장·알림. 없으면 아무것도 안 한다.
   edit(chatId: string, fn: (chat: Chat) => unknown): Chat | undefined {
     const chat = this.find(chatId);

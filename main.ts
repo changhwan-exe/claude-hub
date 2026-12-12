@@ -137,6 +137,15 @@ app.whenReady().then(() => {
   handle("mcpLogin", (account, server) => hub.mcpLogin(account, server));
   handle("setAccount", (id, name) => hub.setAccount(id, name));
   handle("rename", (id, title) => hub.rename(id, title));
+  handle("setArchived", (id, on) => hub.setArchived(id, on));
+  handle("chatMenu", (archived) =>
+    new Promise((resolve) =>
+      Menu.buildFromTemplate([
+        { label: archived ? "보관 해제" : "보관", click: () => resolve(archived ? "unarchive" : "archive") },
+        { label: "삭제", click: () => resolve("delete") },
+      ]).popup({ window: win!, callback: () => setTimeout(() => resolve(null), 100) }), // Windows 에선 닫힘 콜백이 click 보다 먼저 올 수 있어 늦춘다
+    ),
+  );
   handle("setOptions", (id, opts) => hub.setOptions(id, opts));
   handle("setPermissionMode", (id, mode) => hub.setPermissionMode(id, mode));
   handle("pickFolder", async () => (await dialog.showOpenDialog(win!, { properties: ["openDirectory"] })).filePaths[0] ?? null);

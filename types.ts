@@ -60,6 +60,7 @@ export interface Chat {
   model: string;
   effort: string;
   permissionMode?: PermissionMode; // 없으면 default
+  archived?: boolean; // 보관함으로 옮긴 채팅
   messages: Message[];
   todos?: TodoItem[]; // Claude 의 최신 할 일 목록
   lastCost?: number; // 마지막으로 본 누적 비용(차례별 비용 = 차이)
@@ -146,6 +147,8 @@ export interface Api {
   mcpLogin: (account: string, server: string) => CliResult;
   setAccount: (chatId: string, name: string) => void;
   rename: (chatId: string, title: string) => void;
+  setArchived: (chatId: string, on: boolean) => void;
+  chatMenu: (archived: boolean) => "archive" | "unarchive" | "delete" | null;
   setOptions: (chatId: string, opts: { model: string; effort: string }) => void;
   setPermissionMode: (chatId: string, mode: PermissionMode) => void;
   pickFolder: () => string | null;
