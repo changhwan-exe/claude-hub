@@ -8,7 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import type { Account, AccountStatus, ArtifactInfo, SlashInfo, AskReply, AskRequest, BgTask, Chat, CliResult, Events, ImageIn, McpServerStatus, Message, TodoItem, Usage, UsageWindow } from "./types.ts";
+import type { Account, AccountStatus, ArtifactInfo, SlashInfo, AskReply, AskRequest, BgTask, Chat, CliResult, Events, ImageIn, LiveInfo, McpServerStatus, Message, TodoItem, Usage, UsageWindow } from "./types.ts";
 
 // SDK 와 같은 버전의 claude 실행 파일(mcp login 처럼 SDK 에 없는 명령을 돌릴 때).
 export function cliPath() {
@@ -183,6 +183,13 @@ export function extraPlugins(account: Account, accounts: Account[]) {
 // SDK 에 넣는 사용자 메시지 내용: 글자 하나이거나, 글자+이미지 블록들.
 type Content = SDKUserMessage["message"]["content"];
 
+// 이미지가 있으면 글자 블록 뒤에 이미지 블록을 붙인다.
+function contentOf(turn: Turn): Content {
+  return turn.images?.length
+    ? [{ type: "text", text: turn.prompt }, ...turn.images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType as "image/png", data: i.data } }))]
+    : turn.prompt;
+}
+
 // 아티팩트 복사본 저장소(앱 데이터 artifacts/<slug>/). main 이 주입하고, 화면 미리보기가 hub-artifact:// 로 읽는다.
 export interface ArtifactStore {
   write(slug: string, rel: string, data: string | Buffer): void;
@@ -199,13 +206,15 @@ interface Turn {
   body?: string; // 사용자 메시지 원문. 없으면(내부 계속 프롬프트) 기록·대기 표시에 안 나온다
   from?: string | null;
   saved?: string[]; // 저장된 이미지 id
+  merged?: Turn[]; // 이 차례가 도는 동안 끼워 넣은 메시지: 결과 하나로 함께 끝난다
 }
 interface Runtime {
   queue: Turn[];
+  pending: Turn[]; // 끼워 넣었지만 아직 모델에 닿지 않은 메시지(대기 줄에 보이고, 닿으면 기록에 들어간다)
   tasks: Map<string, BgTask & { bg: boolean }>; // SDK task_started 로 본 서브에이전트·셸(bg: 백그라운드로 도는 것)
   current: Turn | null;
   q: Query | null;
-  give: ((content: Content) => void) | null;
+  give: ((content: Content, priority?: "next") => void) | null;
   limited: number | null;
   interrupted?: boolean; // 우리가 interrupt 를 보낸 차례: 끝날 때 오는 error_during_execution 은 오류가 아니다
   lastAt?: number; // 마지막 차례가 끝난 시각(ms). 캐시가 살아 있는지 판단용
@@ -423,6 +432,13 @@ export class Hub {
     return new Promise((resolve) => {
       const rt = this.runtime(chat);
       const turn: Turn = { id: crypto.randomUUID(), prompt, images, resolve, body, from: sender?.name ?? null, saved };
+      // CLI 처럼 도는 차례에는 바로 끼워 넣는다(priority 'next'): 모델이 다음 도구 결과 뒤에 읽고, 결과는 그 차례 하나로 온다.
+      if (!front && rt.current && rt.q) {
+        (rt.current.merged ??= []).push(turn);
+        rt.pending.push(turn);
+        rt.give?.(contentOf(turn), "next");
+        return this.live(chat);
+      }
       if (front) rt.queue.unshift(turn);
       else rt.queue.push(turn);
       if (front && rt.current) this.interrupt(rt);
@@ -441,6 +457,20 @@ export class Hub {
     this.live(chat);
   }
 
+  // 대기 중인 메시지를 맨 앞으로 올리고 지금 차례를 중단해 바로 보낸다(Ctrl+Enter).
+  sendQueuedNow(chatId: string, turnId: string) {
+    const chat = this.find(chatId);
+    const rt = this.rt.get(chatId);
+    const i = rt?.queue.findIndex((t) => t.id === turnId) ?? -1;
+    if (!chat || !rt) return;
+    // 이미 끼워 넣은 메시지: 도는 차례만 끊는다. 끊겨도 SDK 큐의 메시지는 남아 다음 차례로 돈다(finish 가 이어받는다).
+    if (i < 0) return void (rt.pending.some((t) => t.id === turnId) && rt.current && this.interrupt(rt));
+    rt.queue.unshift(...rt.queue.splice(i, 1));
+    if (rt.current) this.interrupt(rt);
+    this.pump(chat);
+    this.live(chat);
+  }
+
   stop(chatId: string) {
     const rt = this.rt.get(chatId);
     // 백그라운드 작업은 지우지 않는다: CLI 처럼 interrupt 는 차례만 멈추고 셸·에이전트는 계속 돈다(끝나면 task_notification 이 온다).
@@ -452,12 +482,19 @@ export class Hub {
     rt.q?.interrupt().catch(() => {});
   }
 
+  // 채팅 하나의 대기열과 백그라운드 작업(화면이 새로고침돼도 다시 받을 수 있게 따로 뽑는다).
+  liveInfo(chat: Chat): LiveInfo {
+    const rt = this.rt.get(chat.id);
+    const show = (t: Turn, sent?: true) => ({ id: t.id, text: t.body!, from: t.from ?? null, ...(t.saved?.length ? { images: t.saved } : {}), ...(sent ? { sent } : {}) });
+    const queue = [...(rt?.pending ?? []).map((t) => show(t, true)), ...(rt?.queue ?? []).filter((t) => t.body !== undefined).map((t) => show(t))];
+    const tasks = [...(rt?.tasks.values() ?? [])].filter((t) => t.bg).map(({ id, kind, label, since }) => ({ id, kind, label, since }));
+    return { id: chat.id, queue, tasks };
+  }
+
   // 화면에 대기열과 백그라운드 작업 상태를 알린다.
   live(chat: Chat) {
-    const rt = this.runtime(chat);
-    const queue = rt.queue.filter((t) => t.body !== undefined).map((t) => ({ id: t.id, text: t.body!, from: t.from ?? null, ...(t.saved?.length ? { images: t.saved } : {}) }));
-    const tasks = [...rt.tasks.values()].filter((t) => t.bg).map(({ id, kind, label, since }) => ({ id, kind, label, since }));
-    this.emit("live", { id: chat.id, queue, tasks });
+    this.runtime(chat);
+    this.emit("live", this.liveInfo(chat));
   }
 
   // 세션이 끝나거나 중단되면 백그라운드 작업 상태를 비운다.
@@ -470,7 +507,7 @@ export class Hub {
 
   runtime(chat: Chat): Runtime {
     let rt = this.rt.get(chat.id);
-    if (!rt) this.rt.set(chat.id, (rt = { queue: [], tasks: new Map(), current: null, q: null, give: null, limited: null, artifactCalls: new Map() }));
+    if (!rt) this.rt.set(chat.id, (rt = { queue: [], pending: [], tasks: new Map(), current: null, q: null, give: null, limited: null, artifactCalls: new Map() }));
     return rt;
   }
 
@@ -497,11 +534,7 @@ export class Hub {
     if (turn.body !== undefined) this.note(chat, { role: "user", text: turn.body, from: turn.from, ...(turn.saved?.length ? { images: turn.saved } : {}) });
     this.live(chat);
     // 이미지가 있으면 글자 블록 뒤에 이미지 블록을 붙인다.
-    rt.give?.(
-      turn.images?.length
-        ? [{ type: "text", text: turn.prompt }, ...turn.images.map((i) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType as "image/png", data: i.data } }))]
-        : turn.prompt,
-    );
+    rt.give?.(contentOf(turn));
     this.emit("busy", { id: chat.id, busy: true });
   }
 
@@ -535,19 +568,17 @@ export class Hub {
     const { opts, key } = modelOptions(chat);
     rt.key = key;
     const plugins = extraPlugins(account, this.accounts);
-    let wake: ((content: Content) => void) | null = null;
-    const inbox: Content[] = [];
-    rt.give = (content) => {
+    let wake: ((m: SDKUserMessage) => void) | null = null;
+    const inbox: SDKUserMessage[] = [];
+    rt.give = (content, priority) => {
+      const m: SDKUserMessage = { type: "user", message: { role: "user", content }, parent_tool_use_id: null, ...(priority ? { priority } : {}) };
       if (wake) {
-        wake(content);
+        wake(m);
         wake = null;
-      } else inbox.push(content);
+      } else inbox.push(m);
     };
     async function* input(): AsyncGenerator<SDKUserMessage> {
-      for (;;) {
-        const content = inbox.shift() ?? (await new Promise<Content>((r) => (wake = r)));
-        yield { type: "user", message: { role: "user", content }, parent_tool_use_id: null };
-      }
+      for (;;) yield inbox.shift() ?? (await new Promise<SDKUserMessage>((r) => (wake = r)));
     }
     const q = this.run({
       prompt: input(),
@@ -612,6 +643,7 @@ export class Hub {
           this.changed(chat);
         }
         this.record(chat, m);
+        if (m.type === "user" && !m.parent_tool_use_id) this.deliver(chat); // 도구 결과가 돌아왔다 = 끼워 넣은 메시지가 모델에 닿는 자리
         // 대기열의 다음 차례가 이미 시작됐으면 늦게 온 제안은 버린다.
         if (m.type === "prompt_suggestion" && !rt.current && m.suggestion.trim()) this.emit("suggest", { id: chat.id, text: m.suggestion.trim() });
         if (m.type === "result") {
@@ -766,10 +798,21 @@ export class Hub {
     this.finish(chat, { result: `(${why})` });
   }
 
+  // 끼워 넣은 메시지가 모델에 닿았다고 보고 대기 줄에서 기록으로 옮긴다.
+  deliver(chat: Chat) {
+    const rt = this.runtime(chat);
+    if (!rt.pending.length) return;
+    for (const t of rt.pending.splice(0)) this.note(chat, { role: "user", text: t.body!, from: t.from, ...(t.saved?.length ? { images: t.saved } : {}) });
+    this.live(chat);
+  }
+
   finish(chat: Chat, m: Outcome) {
     const rt = this.runtime(chat);
-    const item = rt.current;
     const interrupted = rt.interrupted;
+    // 끊긴 차례에서 아직 모델에 안 닿은 끼워 넣기 메시지는 SDK 큐에 남아 바로 다음 차례가 된다.
+    const carry = interrupted ? rt.pending.splice(0) : [];
+    this.deliver(chat);
+    const item = rt.current;
     rt.current = null;
     rt.interrupted = false;
     rt.lastAt = Date.now();
@@ -777,7 +820,8 @@ export class Hub {
       this.limitedUntil[chat.account] = rt.limited;
       rt.limited = null;
       this.emit("accounts", this.accountStatus());
-      if (item) rt.queue.unshift({ id: crypto.randomUUID(), prompt: CONTINUE, resolve: item.resolve });
+      rt.queue.unshift(...carry);
+      if (item) rt.queue.unshift({ id: crypto.randomUUID(), prompt: CONTINUE, resolve: (r) => [item, ...(item.merged ?? [])].forEach((t) => t.resolve(r)) });
       const next = this.pickFor(chat);
       if (next) this.moveTo(chat, next);
       else {
@@ -787,7 +831,16 @@ export class Hub {
       }
     } else {
       if (m.is_error && !interrupted) this.note(chat, { role: "system", text: `오류: ${m.result ?? m.subtype}` });
-      item?.resolve(m.result ?? `(${m.subtype})`);
+      for (const t of [item, ...(item?.merged ?? [])]) if (t && !carry.includes(t)) t.resolve(m.result ?? `(${m.subtype})`);
+      if (carry.length) {
+        const [first, ...rest] = carry;
+        first.merged = rest;
+        rt.pending = [];
+        rt.current = first;
+        for (const t of carry) this.note(chat, { role: "user", text: t.body!, from: t.from, ...(t.saved?.length ? { images: t.saved } : {}) });
+        this.live(chat);
+        return void this.emit("busy", { id: chat.id, busy: true });
+      }
     }
     this.emit("busy", { id: chat.id, busy: false });
     this.pump(chat);

@@ -72,6 +72,7 @@ export interface QueuedMsg {
   text: string;
   from: string | null;
   images?: string[];
+  sent?: true; // 이미 도는 차례에 끼워 넣었다(다음 도구 결과 뒤에 모델이 읽는다). 취소할 수 없다
 }
 export interface BgTask {
   id: string;
@@ -149,6 +150,7 @@ export interface State {
   accounts: AccountStatus[];
   busy: string[];
   asks: Ask[];
+  lives: LiveInfo[]; // 대기열·백그라운드 작업이 있는 채팅(화면 새로고침 뒤 복구용)
   models: ModelChoice[];
   efforts: string[];
   drafts: Record<string, string>; // 채팅 id → 보내지 않은 입력 글
@@ -175,6 +177,7 @@ export interface Api {
   send: (chatId: string, text: string, images?: ImageIn[]) => void;
   sendNow: (chatId: string, text: string, images?: ImageIn[]) => void; // 지금 차례를 중단하고 이 메시지를 맨 앞에
   cancelQueued: (chatId: string, turnId: string) => void;
+  sendQueuedNow: (chatId: string, turnId: string) => void; // 대기 중인 메시지를 지금 차례를 끊고 바로 보냄
   image: (id: string) => string | null; // data URL
   commands: (chatId: string) => SlashInfo[];
   openAppWindow: (url: string) => void;

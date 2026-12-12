@@ -112,6 +112,7 @@ app.whenReady().then(() => {
     accounts: hub.accountStatus(),
     busy: hub.chats.filter((c) => hub.rt.get(c.id)?.current).map((c) => c.id),
     asks: [...asks.values()].map((a) => a.req),
+    lives: hub.chats.map((c) => hub.liveInfo(c)).filter((l) => l.queue.length || l.tasks.length),
     models: MODELS.map(({ id, label }) => ({ id, label })),
     efforts: EFFORTS,
     drafts,
@@ -153,6 +154,7 @@ app.whenReady().then(() => {
   handle("send", (id, text, imgs) => void hub.send(id, text, null, imgs)); // 결과는 이벤트로 온다
   handle("sendNow", (id, text, imgs) => void hub.send(id, text, null, imgs, true));
   handle("cancelQueued", (id, turnId) => hub.cancelQueued(id, turnId));
+  handle("sendQueuedNow", (id, turnId) => hub.sendQueuedNow(id, turnId));
   handle("image",(id) => images.dataUrl(id));
   handle("commands", (id) => hub.commands(id));
   handle("openAppWindow", (url) => openClaudeWeb(url));

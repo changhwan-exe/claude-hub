@@ -64,6 +64,7 @@ function fakeRun(reply: Reply, log: { account: string; resume: string | null }[]
       for await (const u of prompt) {
         const content = String(u.message.content);
         fs.appendFileSync(file, `${account}:${content}\n`);
+        if (u.priority === "next") continue; // 진짜 SDK 는 도는 차례에 합친다: 따로 답도 결과도 없다
         yield* reply(account, content);
       }
     })();
@@ -117,11 +118,13 @@ test("/model, /effort, /rename change Hub settings without reaching the CLI; unk
   assert.deepEqual(sent, ["/model nope"]);
 });
 
-test("queued sends resolve 1:1 in order", async () => {
+test("a message sent mid-turn is folded into the running turn and resolves with its result", async () => {
   const { hub } = makeHub(async function* (_acc, p) { yield* done(`re:${p}`); });
   const c = hub.create({ name: "A", cwd: tmp() });
   const [r1, r2] = await Promise.all([hub.send(c.id, "one"), hub.send(c.id, "two")]);
-  assert.deepEqual([r1, r2], ["re:one", "re:two"]);
+  assert.deepEqual([r1, r2], ["re:one", "re:one"]);
+  assert.deepEqual(c.messages.filter((m) => m.role === "user").map((m) => m.text), ["one", "two"]);
+  assert.equal(await hub.send(c.id, "three"), "re:three"); // 쉬는 중에 보내면 새 차례
 });
 
 test("a turn stopped with Esc ends without an error note; a real error still notes", async () => {
@@ -142,33 +145,85 @@ test("a turn stopped with Esc ends without an error note; a real error still not
   assert.equal(errors(), 1);
 });
 
-test("queued messages enter the log only when their turn starts; cancel resolves empty; sendNow goes first and interrupts", async () => {
+test("mid-turn messages show in the queue (not cancelable) until they reach the model; cancel resolves empty; sendNow goes first and interrupts", async () => {
   let release!: () => void;
   const gate = new Promise<void>((r) => (release = r));
   const { hub } = makeHub(async function* (_acc, p) {
     if (p === "one") await gate;
     yield* done(`re:${p}`);
   });
-  const lives: { queue: { text: string }[] }[] = [];
+  const lives: { queue: { text: string; sent?: true }[] }[] = [];
   hub.emit = (ev, data) => ev === "live" && lives.push(data as never);
   const c = hub.create({ name: "A", cwd: tmp() });
   const users = () => c.messages.filter((m) => m.role === "user").map((m) => m.text);
   const r1 = hub.send(c.id, "one");
   const r2 = hub.send(c.id, "two");
   const r3 = hub.send(c.id, "three");
-  assert.deepEqual(users(), ["one"]); // 둘·셋은 대기 중
-  assert.deepEqual(lives.at(-1)!.queue.map((q) => q.text), ["two", "three"]);
-  hub.cancelQueued(c.id, hub.rt.get(c.id)!.queue[0].id);
-  assert.equal(await r2, "");
+  assert.deepEqual(users(), ["one"]); // 끼워 넣은 둘·셋은 아직 모델에 안 닿았다
+  assert.deepEqual(lives.at(-1)!.queue.map((q) => [q.text, q.sent]), [["two", true], ["three", true]]);
+  hub.cancelQueued(c.id, hub.liveInfo(c).queue[0].id); // 이미 보낸 건 취소할 수 없다
+  assert.equal(hub.liveInfo(c).queue.length, 2);
   let interrupted = 0;
   hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
   const r4 = hub.send(c.id, "now", null, [], true);
   assert.equal(interrupted, 1);
-  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["now", "three"]);
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["now"]);
+  const r5 = hub.send(c.id, "drop", null, [], true);
+  hub.cancelQueued(c.id, hub.rt.get(c.id)!.queue[0].id);
+  assert.equal(await r5, "");
   release();
-  assert.deepEqual(await Promise.all([r1, r3, r4]), ["re:one", "re:three", "re:now"]);
-  assert.deepEqual(users(), ["one", "now", "three"]);
+  assert.equal(await r1, "re:one"); // 새 메시지가 차례를 끊었으니 끼워 넣은 둘·셋은 다음 차례로 이어진다
+  assert.equal(hub.rt.get(c.id)!.current?.body, "two");
+  hub.finish(c, { result: "re:two" });
+  assert.deepEqual(await Promise.all([r2, r3, r4]), ["re:two", "re:two", "re:now"]);
+  assert.deepEqual(users(), ["one", "two", "three", "now"]);
   assert.deepEqual(lives.at(-1)!.queue, []);
+});
+
+test("Ctrl+Enter on a mid-turn message interrupts the turn and the message carries over as the next turn", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const r1 = hub.send(c.id, "one");
+  const r2 = hub.send(c.id, "two"); // 끼워 넣음
+  let interrupted = 0;
+  hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
+  hub.sendQueuedNow(c.id, hub.liveInfo(c).queue[0].id);
+  assert.equal(interrupted, 1);
+  release();
+  assert.equal(await r1, "re:one"); // 끊긴 차례는 two 를 데려가지 않는다
+  const rt = hub.rt.get(c.id)!;
+  assert.equal(rt.current?.body, "two"); // two 가 새 차례, 작업 중 표시도 유지
+  assert.deepEqual(hub.liveInfo(c).queue, []);
+  assert.deepEqual(c.messages.filter((m) => m.role === "user").map((m) => m.text), ["one", "two"]);
+  hub.finish(c, { result: "re:two" });
+  assert.equal(await r2, "re:two");
+});
+
+test("sendQueuedNow moves a queued message to the front and interrupts the running turn", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const r1 = hub.send(c.id, "one");
+  let interrupted = 0;
+  hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
+  const ra = hub.send(c.id, "a", null, [], true);
+  const rb = hub.send(c.id, "b", null, [], true); // 큐: b, a
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["b", "a"]);
+  hub.sendQueuedNow(c.id, hub.rt.get(c.id)!.queue[1].id); // a 를 지금
+  assert.equal(interrupted, 3);
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["a", "b"]);
+  release();
+  assert.deepEqual(await Promise.all([r1, ra, rb]), ["re:one", "re:a", "re:b"]);
+  assert.deepEqual(c.messages.filter((m) => m.role === "user").map((m) => m.text), ["one", "a", "b"]);
 });
 
 test("local command output (synthetic reply to a / prompt) goes to a popup, not the chat", async () => {
@@ -187,6 +242,23 @@ test("local command output (synthetic reply to a / prompt) goes to a popup, not 
   await hub.send(c.id, "평범한 질문"); // 일반 답변은 그대로 채팅에
   assert.equal(popups.length, 1);
   assert.equal(c.messages.filter((m) => m.role === "assistant").length, 1);
+});
+
+test("liveInfo gives the queue back after a screen reload (state snapshot)", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  assert.deepEqual(hub.liveInfo(c), { id: c.id, queue: [], tasks: [] });
+  const r1 = hub.send(c.id, "one");
+  const r2 = hub.send(c.id, "two");
+  assert.deepEqual(hub.liveInfo(c).queue.map((q) => q.text), ["two"]); // 화면을 새로 읽어도 대기 중인 "two" 를 다시 받는다
+  release();
+  await Promise.all([r1, r2]);
+  assert.deepEqual(hub.liveInfo(c).queue, []);
 });
 
 test("task_started/notification track background tasks; foreground ones stay hidden", () => {
@@ -634,7 +706,7 @@ test("prompt_suggestion reaches the screen only when the chat is idle", async ()
   const sugs: string[] = [];
   hub.emit = (ev, data) => ev === "suggest" && sugs.push((data as { text: string }).text);
   const c = hub.create({ name: "A", cwd: tmp() });
-  await Promise.all([hub.send(c.id, "one"), hub.send(c.id, "two")]); // one 뒤에는 two 가 바로 시작돼 제안을 버린다
+  await Promise.all([hub.send(c.id, "one"), hub.send(c.id, "two", null, [], true)]); // one 뒤에는 two 가 바로 시작돼 제안을 버린다
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(sugs, ["next after two"]);
 });
