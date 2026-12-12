@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Hub, discoverAccounts, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS, chatMarkdown } from "./hub.ts";
+import { Hub, discoverAccounts, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, chatMarkdown } from "./hub.ts";
 import type { AskReply, Chat } from "./types.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
@@ -200,7 +200,7 @@ test("a session that ends without a result fails that request and restarts on th
   assert.equal(starts, 2);
 });
 
-test("accounts follow priority: main first, next when limited, back to main when it frees", async () => {
+test("accounts follow priority: main first, next when limited, back to main once the cache has gone cold", async () => {
   const { hub, log } = makeHub(async function* (acc) { yield* done(acc); });
   hub.setOrder(["a2", "a1"]); // a2 가 메인
   const c = hub.create({ name: "A", cwd: tmp() });
@@ -209,8 +209,10 @@ test("accounts follow priority: main first, next when limited, back to main when
   hub.limitedUntil.a2 = Date.now() + 60_000; // 메인 한도 걸림
   assert.equal(await hub.send(c.id, "y"), "a1");
   hub.limitedUntil.a2 = 0; // 메인 한도 풀림
-  assert.equal(await hub.send(c.id, "z"), "a2");
-  assert.deepEqual(log.map((l) => l.account), ["a2", "a1", "a2"]);
+  assert.equal(await hub.send(c.id, "z"), "a1"); // 캐시가 살아 있으면 지금 계정 유지
+  hub.runtime(c).lastAt = Date.now() - 6 * 60_000; // 5분 넘게 쉼
+  assert.equal(await hub.send(c.id, "w"), "a2");
+  assert.deepEqual(log.map((l) => l.account), ["a2", "a1", "a2"]); // 같은 계정에 머문 "z" 는 세션을 다시 띄우지 않는다
 });
 
 test("changing model/effort restarts the same session with the new options", async () => {
@@ -224,7 +226,7 @@ test("changing model/effort restarts the same session with the new options", asy
   hub.setOptions(c.id, { model: "sonnet+opus", effort: "low" });
   await hub.send(c.id, "three");
   assert.deepEqual(seen, [
-    { model: "opus", effort: "medium", advisor: "opus", resume: null }, // 새 채팅 기본은 자동 모드
+    { model: undefined, effort: undefined, advisor: undefined, resume: null }, // 새 채팅 기본은 계정 설정
     { model: "sonnet", effort: "low", advisor: "opus", resume: "s1" },
   ]);
 });
@@ -280,18 +282,13 @@ test("mcpLogin runs the real CLI and reports failure for an unknown server", asy
   assert.match(r.output, /no-such-server/);
 });
 
-test("auto mode: lead Opus medium with role agents; manual effort overrides; old chats keep account settings", () => {
-  const auto = modelOptions({ account: "a1", model: "auto", effort: "" });
-  assert.equal(auto.opts.model, "opus");
-  assert.equal(auto.opts.effort, "medium");
-  assert.equal(auto.opts.agents, AGENTS);
-  assert.match(auto.lead, /리드/);
-  assert.deepEqual(Object.fromEntries(Object.entries(AGENTS).map(([k, a]) => [k, `${a.model}/${a.effort}`])), {
-    architect: "opus/high", coder: "sonnet/medium", worker: "haiku/low", researcher: "haiku/low",
-  });
-  assert.equal(modelOptions({ account: "a1", model: "auto", effort: "high" }).opts.effort, "high");
-  const old = modelOptions({ account: "a1" }); // model 필드가 없는 예전 채팅
-  assert.deepEqual([old.opts, old.lead], [{}, ""]);
+test("removed auto mode: unknown or old model ids fall back to account settings, also for saved chats", () => {
+  assert.deepEqual(modelOptions({ account: "a1", model: "auto", effort: "" }).opts, {});
+  assert.equal(modelOptions({ account: "a1", model: "opus", effort: "high" }).opts.effort, "high");
+  assert.deepEqual(modelOptions({ account: "a1" }).opts, {}); // model 필드가 없는 예전 채팅
+  const saved = { id: "x", name: "A", title: "", pin: null, cwd: tmp(), account: "a1", sessionId: null, model: "auto", effort: "", messages: [], todos: [] } as unknown as Chat;
+  new Hub({ chats: [saved], accounts: [{ name: "a1", dir: tmp() }] });
+  assert.equal(saved.model, "");
 });
 
 test("extraPlugins loads synced plugins the account lacks, from the other account", () => {
@@ -384,7 +381,9 @@ test("pinned account is used only by itself: waits when limited instead of falli
   hub.limitedUntil.a2 = 0;
   assert.equal(await hub.send(c.id, "z"), "a2"); // 풀리면 고정한 계정으로 복귀
   hub.setAccount(c.id, "");
-  assert.equal(await hub.send(c.id, "w"), "a1"); // 자동으로 되돌림
+  assert.equal(await hub.send(c.id, "w"), "a2"); // 고정을 풀어도 캐시가 살아 있으면 그대로
+  hub.runtime(c).lastAt = 0;
+  assert.equal(await hub.send(c.id, "v"), "a1"); // 식으면 우선순위대로
   hub.setAccount(c.id, "nope"); // 없는 계정은 자동으로
   assert.equal(c.pin, null);
 });
@@ -405,7 +404,7 @@ test("title comes from the first message, rename wins, new chats inherit model a
   assert.equal(d.account, hub.accounts[1].name); // 고정 계정으로 바로 시작
   assert.deepEqual([d.model, d.effort, d.pin, d.permissionMode], ["opus", "high", hub.accounts[1].name, "plan"]);
   const e = hub.create({ cwd: tmp(), pin: "없는계정" });
-  assert.deepEqual([e.model, e.effort, e.pin, e.permissionMode], ["auto", "", null, "default"]);
+  assert.deepEqual([e.model, e.effort, e.pin, e.permissionMode], ["", "", null, "default"]);
 });
 
 test("setArchived turns the flag on and off and saves", () => {
