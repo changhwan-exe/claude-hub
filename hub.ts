@@ -303,10 +303,11 @@ export class Hub {
     return this.accounts.find((a) => !this.isLimited(a.name, now)) ?? null;
   }
 
-  // 이 채팅이 쓸 계정: 고정한 계정이 쓸 수 있으면 그 계정, 한도에 걸렸거나 고정이 없으면 우선순위 자동 선택.
+  // 이 채팅이 쓸 계정: 고정한 계정이 있으면 그 계정만(한도면 null → 풀릴 때까지 대기), 없으면 우선순위 자동 선택.
   pickFor(chat: Chat, now = Date.now()): Account | null {
     const pinned = chat.pin ? this.accounts.find((a) => a.name === chat.pin) : undefined;
-    return pinned && !this.isLimited(pinned.name, now) ? pinned : this.pickAccount(now);
+    if (pinned) return this.isLimited(pinned.name, now) ? null : pinned;
+    return this.pickAccount(now);
   }
 
   // 채팅의 계정을 고정한다(""/null 이면 자동). 다음 메시지부터 적용된다.
@@ -436,8 +437,11 @@ export class Hub {
   }
 
   retryLater(chat: Chat) {
-    const at = Math.min(...Object.values(this.limitedUntil));
-    this.note(chat, { role: "system", text: `모든 계정이 한도에 걸렸다. ${new Date(at).toLocaleTimeString()} 에 자동으로 다시 시작한다.` });
+    // 고정한 계정이면 그 계정이 풀리는 시각까지, 자동이면 가장 먼저 풀리는 계정까지 기다린다.
+    const pinned = chat.pin && this.isLimited(chat.pin) ? chat.pin : null;
+    const at = pinned ? this.limitedUntil[pinned] : Math.min(...Object.values(this.limitedUntil));
+    const why = pinned ? `고정한 계정 ${pinned} 이 한도에 걸렸다.` : "모든 계정이 한도에 걸렸다.";
+    this.note(chat, { role: "system", text: `${why} ${new Date(at).toLocaleTimeString()} 에 자동으로 다시 시작한다.` });
     clearTimeout(this.runtime(chat).timer);
     this.runtime(chat).timer = setTimeout(() => this.pump(chat), Math.max(at - Date.now(), 1000) + 5000);
   }
