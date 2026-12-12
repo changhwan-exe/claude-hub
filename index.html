@@ -176,17 +176,19 @@
   #mcpOut { white-space: pre-wrap; font: 14px/1.4 Consolas, monospace; color: var(--dim); max-height: 140px; overflow: auto; margin: 8px 0 0; }
   /* ---- 풍부한 채팅: 도구 카드 · diff · 생각 · 알림 · 차례 요약 · 아티팩트 · 이미지 · 코드 ---- */
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .m.card { border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px; background: var(--panel); font-size: 15px; }
-  .m.card.ok { border-left-color: var(--ok); } .m.card.err { border-left-color: var(--warn); } .m.card.run { border-left-color: var(--dim); }
-  .m.card > summary { cursor: pointer; padding: 6px 12px; display: flex; gap: 8px; align-items: baseline; min-width: 0; list-style: none; }
-  .m.card > summary::-webkit-details-marker { display: none; }
-  .m.card > summary::before { content: "▸"; color: var(--dim); flex: none; transition: transform .1s; }
-  .m.card[open] > summary::before { transform: rotate(90deg); }
-  .m.card .tn { font-weight: 700; flex: none; }
-  .m.card .arg { color: var(--dim); font: 14px Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-  .m.card .st { flex: none; font-weight: 700; }
-  .m.card.ok .st { color: var(--ok); } .m.card.err .st { color: var(--warn); } .m.card.run .st { color: var(--dim); }
-  .m.card .body { padding: 0 12px 10px; }
+  /* 도구 줄: CLI 처럼 테두리 없이 흐린 한 줄. 실패만 경고색. */
+  .m.card, .m.tgroup { color: var(--dim); font: 14px/1.4 Consolas, monospace; }
+  .m.card.err > summary, .m.tgroup.err > summary { color: var(--warn); }
+  :is(.m.card, .m.tgroup) > summary { cursor: pointer; padding: 1px 0; display: flex; gap: 8px; align-items: baseline; min-width: 0; list-style: none; }
+  :is(.m.card, .m.tgroup) > summary::-webkit-details-marker { display: none; }
+  :is(.m.card, .m.tgroup) > summary::before { content: "▸"; flex: none; transition: transform .1s; }
+  :is(.m.card, .m.tgroup)[open] > summary::before { transform: rotate(90deg); }
+  :is(.m.card, .m.tgroup) .tn { flex: none; }
+  :is(.m.card, .m.tgroup) .arg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; opacity: .8; }
+  :is(.m.card, .m.tgroup) .st { flex: none; }
+  .m.card.ok .st, .m.tgroup.ok .st { color: var(--ok); }
+  .m.tgroup .inner { padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+  .m.card .body { padding: 0 0 6px 18px; color: var(--text); }
   .m.card pre { margin: 6px 0 0; padding: 8px 10px; background: var(--code); border-radius: 6px; font: 14px/1.45 Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
   .m.card pre.bad { color: var(--warn); }
   .diff { font: 14px/1.45 Consolas, monospace; background: var(--code); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 360px; }
@@ -203,6 +205,10 @@
   .m.turn { font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; margin-top: -6px; }
   .m.turn .acc { display: inline-flex; gap: 5px; align-items: center; }
   .m.turn .acc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  #live { padding: 4px 24px; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); }
+  #live > div { max-width: 860px; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #live > div.q { display: flex; } #live .q span { overflow: hidden; text-overflow: ellipsis; }
+  #live button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0 6px; }
   #todos { padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
   #todos details { max-width: 860px; margin: 0 auto; }
   #todos summary { cursor: pointer; font-size: 14px; color: var(--dim); }
@@ -289,6 +295,7 @@
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
     <button id="toBottom" type="button" hidden></button>
+    <div id="live" hidden></div>
     <form id="composer" hidden>
       <div id="attach" hidden></div>
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
@@ -296,7 +303,7 @@
       <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
       <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령, ↑ 로 마지막 글)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
       <button id="send">보내기</button>
-      <button id="stop" type="button" hidden>중단</button>
+      <button id="stop" type="button" hidden title="작업 중단 (Esc)">중단 (Esc)</button>
     </form>
   </main>
   <div id="toast" role="status" hidden></div>

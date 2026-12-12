@@ -66,6 +66,25 @@ export interface Chat {
   lastCost?: number; // 마지막으로 본 누적 비용(차례별 비용 = 차이)
 }
 
+// 저장하지 않는 실행 상태: 대기 중인 메시지와 백그라운드로 도는 서브에이전트·셸.
+export interface QueuedMsg {
+  id: string;
+  text: string;
+  from: string | null;
+  images?: string[];
+}
+export interface BgTask {
+  id: string;
+  kind: "agent" | "shell";
+  label: string;
+  since: number;
+}
+export interface LiveInfo {
+  id: string; // 채팅 id
+  queue: QueuedMsg[];
+  tasks: BgTask[];
+}
+
 export interface Account {
   name: string;
   dir: string;
@@ -154,6 +173,8 @@ export interface Api {
   pickFolder: () => string | null;
   create: (args: { cwd: string; name?: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }) => Chat;
   send: (chatId: string, text: string, images?: ImageIn[]) => void;
+  sendNow: (chatId: string, text: string, images?: ImageIn[]) => void; // 지금 차례를 중단하고 이 메시지를 맨 앞에
+  cancelQueued: (chatId: string, turnId: string) => void;
   image: (id: string) => string | null; // data URL
   commands: (chatId: string) => SlashInfo[];
   openAppWindow: (url: string) => void;
@@ -168,6 +189,7 @@ export interface Events {
   ask: Ask;
   busy: { id: string; busy: boolean };
   chat: Chat;
+  live: LiveInfo;
   removed: string;
   accounts: AccountStatus[];
 }

@@ -8,7 +8,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import type { Account, AccountStatus, ArtifactInfo, SlashInfo, AskReply, AskRequest, Chat, CliResult, Events, ImageIn, McpServerStatus, Message, TodoItem, Usage, UsageWindow } from "./types.ts";
+import type { Account, AccountStatus, ArtifactInfo, SlashInfo, AskReply, AskRequest, BgTask, Chat, CliResult, Events, ImageIn, McpServerStatus, Message, TodoItem, Usage, UsageWindow } from "./types.ts";
 
 // SDK 와 같은 버전의 claude 실행 파일(mcp login 처럼 SDK 에 없는 명령을 돌릴 때).
 export function cliPath() {
@@ -238,12 +238,17 @@ const NO_ARTIFACTS: ArtifactStore = { write() {}, read: () => null };
 
 // 채팅 하나의 실행 상태(저장 안 함). q: 떠 있는 SDK 세션, current: 지금 처리 중인 요청.
 interface Turn {
+  id: string;
   prompt: string;
   images?: ImageIn[];
   resolve: (reply: string) => void;
+  body?: string; // 사용자 메시지 원문. 없으면(내부 계속 프롬프트) 기록·대기 표시에 안 나온다
+  from?: string | null;
+  saved?: string[]; // 저장된 이미지 id
 }
 interface Runtime {
   queue: Turn[];
+  tasks: Map<string, BgTask & { bg: boolean }>; // SDK task_started 로 본 서브에이전트·셸(bg: 백그라운드로 도는 것)
   current: Turn | null;
   q: Query | null;
   give: ((content: Content) => void) | null;
@@ -425,31 +430,62 @@ export class Hub {
     this.changed(chat);
   }
 
-  // 채팅에 메시지를 넣고, 그 차례의 최종 답변 텍스트로 끝나는 Promise.
-  send(chatId: string, body: string, from: string | null = null, images: ImageIn[] = []): Promise<string> {
+  // 채팅에 메시지를 넣고, 그 차례의 최종 답변 텍스트로 끝나는 Promise. 작업 중이면 대기열에 두었다가 차례가 시작될 때 기록에 넣는다.
+  // front: 지금 차례를 중단하고 큐 맨 앞에 넣는다.
+  send(chatId: string, body: string, from: string | null = null, images: ImageIn[] = [], front = false): Promise<string> {
     const chat = this.find(chatId);
     if (!chat) return Promise.reject(new Error(`no chat ${chatId}`));
     const sender = from ? this.find(from) : undefined;
     // 제목을 안 정했으면 첫 메시지 첫 줄로.
     if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
     const saved = this.saveImages(images.map((i) => [i.data, i.mediaType]));
-    this.note(chat, { role: "user", text: body, from: sender?.name ?? null, ...(saved.length ? { images: saved } : {}) });
     const prompt = sender ? `[from ${sender.name}] ${body}` : body;
     return new Promise((resolve) => {
       const rt = this.runtime(chat);
-      rt.queue.push({ prompt, images, resolve });
+      const turn: Turn = { id: crypto.randomUUID(), prompt, images, resolve, body, from: sender?.name ?? null, saved };
+      if (front) rt.queue.unshift(turn);
+      else rt.queue.push(turn);
+      if (front && rt.current) rt.q?.interrupt().catch(() => {});
       this.pump(chat);
+      this.live(chat);
     });
+  }
+
+  // 대기 중인 메시지를 취소한다. 그 send 는 빈 문자열로 끝난다.
+  cancelQueued(chatId: string, turnId: string) {
+    const chat = this.find(chatId);
+    const rt = this.rt.get(chatId);
+    const i = rt?.queue.findIndex((t) => t.id === turnId) ?? -1;
+    if (!chat || !rt || i < 0) return;
+    rt.queue.splice(i, 1)[0].resolve("");
+    this.live(chat);
   }
 
   stop(chatId: string) {
     const rt = this.rt.get(chatId);
+    // 백그라운드 작업은 지우지 않는다: CLI 처럼 interrupt 는 차례만 멈추고 셸·에이전트는 계속 돈다(끝나면 task_notification 이 온다).
     if (rt?.current) rt.q?.interrupt().catch(() => {});
+  }
+
+  // 화면에 대기열과 백그라운드 작업 상태를 알린다.
+  live(chat: Chat) {
+    const rt = this.runtime(chat);
+    const queue = rt.queue.filter((t) => t.body !== undefined).map((t) => ({ id: t.id, text: t.body!, from: t.from ?? null, ...(t.saved?.length ? { images: t.saved } : {}) }));
+    const tasks = [...rt.tasks.values()].filter((t) => t.bg).map(({ id, kind, label, since }) => ({ id, kind, label, since }));
+    this.emit("live", { id: chat.id, queue, tasks });
+  }
+
+  // 세션이 끝나거나 중단되면 백그라운드 작업 상태를 비운다.
+  dropTasks(chat: Chat) {
+    const rt = this.runtime(chat);
+    if (!rt.tasks.size) return;
+    rt.tasks.clear();
+    this.live(chat);
   }
 
   runtime(chat: Chat): Runtime {
     let rt = this.rt.get(chat.id);
-    if (!rt) this.rt.set(chat.id, (rt = { queue: [], current: null, q: null, give: null, limited: null, artifactCalls: new Map() }));
+    if (!rt) this.rt.set(chat.id, (rt = { queue: [], tasks: new Map(), current: null, q: null, give: null, limited: null, artifactCalls: new Map() }));
     return rt;
   }
 
@@ -465,10 +501,14 @@ export class Hub {
     if (rt.q && rt.key !== modelOptions(chat).key) {
       rt.q.close();
       rt.q = null;
+      this.dropTasks(chat);
     }
     if (!rt.q) this.start(chat);
     const turn = rt.queue.shift()!;
     rt.current = turn;
+    // 사용자 메시지는 차례가 시작될 때 기록에 들어간다(내부 계속 프롬프트는 body 가 없어 건너뛴다).
+    if (turn.body !== undefined) this.note(chat, { role: "user", text: turn.body, from: turn.from, ...(turn.saved?.length ? { images: turn.saved } : {}) });
+    this.live(chat);
     // 이미지가 있으면 글자 블록 뒤에 이미지 블록을 붙인다.
     rt.give?.(
       turn.images?.length
@@ -495,6 +535,7 @@ export class Hub {
     // 먼저 닫아서 대화 파일 끝까지 써진 뒤에 복사한다.
     rt.q?.close();
     rt.q = null;
+    this.dropTasks(chat);
     if (chat.sessionId && !copySession(from.dir, next.dir, chat.cwd, chat.sessionId)) chat.sessionId = null;
     this.note(chat, { role: "system", text: `계정 전환 ${label(from)} → ${label(next)}` });
     chat.account = next.name;
@@ -605,6 +646,20 @@ export class Hub {
     } else if (m.type === "user" && !m.parent_tool_use_id && Array.isArray(m.message.content)) {
       for (const b of m.message.content) if (b.type === "tool_result") this.toolResult(chat, b);
     } else if (m.type === "system") {
+      // 서브에이전트·셸 작업의 시작과 끝(백그라운드로 도는 것을 상태줄에 보이려고).
+      if (m.subtype === "task_started" && !m.ambient) {
+        const label = m.subagent_type ? `${m.description} (${m.subagent_type})` : m.description;
+        this.runtime(chat).tasks.set(m.task_id, { id: m.task_id, kind: m.task_type === "local_agent" ? "agent" : "shell", label, since: Date.now(), bg: !!m.is_backgrounded });
+        this.live(chat);
+      } else if (m.subtype === "task_updated") {
+        const t = this.runtime(chat).tasks.get(m.task_id);
+        const end = m.patch.status && !["pending", "running", "paused"].includes(m.patch.status);
+        if (end) this.runtime(chat).tasks.delete(m.task_id);
+        else if (t && m.patch.is_backgrounded !== undefined) t.bg = m.patch.is_backgrounded;
+        if (end || t) this.live(chat);
+      } else if (m.subtype === "task_notification") {
+        if (this.runtime(chat).tasks.delete(m.task_id)) this.live(chat);
+      }
       // 훅·알림 같은 터미널 쪽 안내. 종류를 가리지 않고 한 줄로 보여 준다(새 종류가 생겨도 최소한 보이게).
       if (m.subtype === "informational") this.note(chat, { role: "notice", text: m.content, level: m.level });
       else if (m.subtype === "notification" && m.priority !== "low") this.note(chat, { role: "notice", text: m.text, level: m.priority === "medium" ? "notice" : "warning" });
@@ -700,6 +755,7 @@ export class Hub {
   ended(chat: Chat, why: string) {
     const rt = this.runtime(chat);
     rt.q = null;
+    this.dropTasks(chat);
     if (!rt.current) return;
     this.note(chat, { role: "system", text: why });
     this.finish(chat, { result: `(${why})` });
@@ -713,12 +769,13 @@ export class Hub {
       this.limitedUntil[chat.account] = rt.limited;
       rt.limited = null;
       this.emit("accounts", this.accountStatus());
-      if (item) rt.queue.unshift({ prompt: CONTINUE, resolve: item.resolve });
+      if (item) rt.queue.unshift({ id: crypto.randomUUID(), prompt: CONTINUE, resolve: item.resolve });
       const next = this.pickFor(chat);
       if (next) this.moveTo(chat, next);
       else {
         rt.q?.close();
         rt.q = null;
+        this.dropTasks(chat);
       }
     } else {
       if (m.is_error) this.note(chat, { role: "system", text: `오류: ${m.result ?? m.subtype}` });
