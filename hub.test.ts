@@ -464,7 +464,7 @@ test("edit: changes a found chat and saves, ignores an unknown id", () => {
 test("discoverAccounts finds .claude folders and names them without dots and dashes", () => {
   const home = tmp();
   assert.deepEqual(discoverAccounts(home), [{ name: "claude", dir: path.join(home, ".claude") }]);
-  for (const d of [".claude-3", ".claude-2", ".claude", ".config"]) fs.mkdirSync(path.join(home, d));
+  for (const d of [".claude-3", ".claude-2", ".claude", ".config", ".claude-bridge", ".claude-worktrees"]) fs.mkdirSync(path.join(home, d));
   fs.writeFileSync(path.join(home, ".claude-4"), "file");
   assert.deepEqual(discoverAccounts(home).map((a) => a.name), ["claude", "claude2", "claude3"]);
 });

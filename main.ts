@@ -86,7 +86,7 @@ app.whenReady().then(() => {
     if (!file) return new Response("not found", { status: 404 });
     return new Response(new Uint8Array(fs.readFileSync(file)), { headers: { "Content-Type": mimeOf(file), "Content-Security-Policy": ARTIFACT_CSP, "Access-Control-Allow-Origin": "*" } });
   });
-  const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS, ...added.map((a) => ({ ...a, added: true }))] });
+  const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS.filter((x) => !added.some((a) => path.resolve(a.dir) === path.resolve(x.dir))), ...added.map((a) => ({ ...a, added: true }))] }); // 앱에서 추가한 폴더와 겹치면 추가한 쪽 이름을 쓴다(채팅이 그 이름을 가리킨다)
 
   handle("state", () => ({
     chats: hub.chats,
