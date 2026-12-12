@@ -367,7 +367,7 @@ export class Hub {
   // model·effort·pin·permissionMode 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
   create({ name, cwd, model = "auto", effort = "", pin = null, permissionMode = "default" }: { name?: string; cwd: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }): Chat {
     pin = this.accounts.some((a) => a.name === pin) ? pin : null; // 지워진 계정은 자동으로
-    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: this.pickAccount()?.name ?? this.accounts[0].name, sessionId: null, model, effort, permissionMode: safeMode(permissionMode), messages: [], todos: [] };
+    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: (this.pickFor({ pin } as Chat) ?? this.accounts[0]).name, sessionId: null, model, effort, permissionMode: safeMode(permissionMode), messages: [], todos: [] };
     this.chats.push(chat);
     this.changed(chat);
     return chat;
