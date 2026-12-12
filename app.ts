@@ -414,6 +414,17 @@ function toolHtml(m: Message): string {
   return `<details class="m card ${state}" ${r?.isError ? "open" : ""}><summary><span class="st" role="img" aria-label="${icon[1]}">${icon[0]}</span><span class="tn">${esc(toolLabel(t.name))}</span><span class="arg" title="${esc(arg)}">${esc(arg)}</span></summary><div class="body">${body}${res}</div></details>`;
 }
 
+// shortcut: 묶음에 도구가 늘면 통째로 다시 그려 안쪽에서 펼쳐 둔 줄은 접힌다. 거슬리면 patch 를 안쪽까지 재귀로.
+function toolGroupHtml(ms: Message[]): string {
+  const rs = ms.map((m) => m.tool!.result);
+  const state = rs.some((r) => r?.isError) ? "err" : rs.some((r) => !r) ? "run" : "ok";
+  const counts = new Map<string, number>();
+  for (const m of ms) { const n = toolLabel(m.tool!.name); counts.set(n, (counts.get(n) ?? 0) + 1); }
+  const kinds = [...counts].map(([n, k]) => `${n} ${k}`).join(", ");
+  const icon = { run: ["…", "실행 중"], ok: ["✓", "성공"], err: ["✕", "실패 있음"] }[state];
+  return `<details class="m tgroup ${state}" ${state === "err" ? "open" : ""}><summary><span class="st" role="img" aria-label="${icon[1]}">${icon[0]}</span><span class="tn">도구 ${ms.length}개</span><span class="arg">${esc(kinds)}</span></summary><div class="inner">${ms.map(toolHtml).join("")}</div></details>`;
+}
+
 const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 // 차례가 끝날 때마다 소요 시간·토큰·비용·어느 계정이 답했는지 한 줄.
 function turnHtml(m: Message): string {
@@ -479,7 +490,15 @@ function renderMsgs() {
   const fs = typing?.closest<HTMLElement>("fieldset[data-qid]");
   const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const;
   const working = S.busy.has(c.id) ? ['<div class="m working" role="status"><span class="dot" aria-hidden="true"></span>작업 중 <span data-elapsed aria-hidden="true"></span></div>'] : [];
-  patch(box, [...c.messages.map(msgHtml), ...working, ...asks]);
+  // 연달아 쓴 도구(2개 이상)는 한 줄 묶음으로. 나머지는 원래 인덱스 그대로(복사 버튼이 씀).
+  const items: string[] = [];
+  for (let i = 0; i < c.messages.length; ) {
+    let j = i;
+    while (j < c.messages.length && c.messages[j].role === "tool" && c.messages[j].tool) j++;
+    if (j - i >= 2) { items.push(toolGroupHtml(c.messages.slice(i, j))); i = j; }
+    else { items.push(msgHtml(c.messages[i], i)); i++; }
+  }
+  patch(box, [...items, ...working, ...asks]);
   tickElapsed();
   if (typing && fs && !typing.isConnected) {
     const again = box.querySelector<HTMLInputElement>(`fieldset[data-qid="${fs.dataset.qid}"][data-qi="${fs.dataset.qi}"] [data-other]`);
