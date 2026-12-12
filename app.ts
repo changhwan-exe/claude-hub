@@ -115,7 +115,6 @@ async function init() {
   renderList();
   renderAccounts();
   loadUsage();
-  setInterval(loadUsage, 10 * 60_000);
 }
 
 async function loadUsage() {
@@ -202,6 +201,14 @@ function when(ms: number) {
   return `${day === 0 ? "오늘" : day === 1 ? "내일" : `${d.getMonth() + 1}/${d.getDate()}`} ${clock(ms)}`;
 }
 
+// 초기화까지 남은 시간. 길면 큰 단위 두 개만: "2일 3시간" / "3시간 12분" / "12분 30초".
+function left(ms: number) {
+  const s = Math.floor((ms - Date.now()) / 1000);
+  if (s <= 0) return "곧 초기화";
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return `${d ? `${d}일 ${h}시간` : h ? `${h}시간 ${m}분` : `${m}분 ${s % 60}초`} 남음`;
+}
+
 // 계정 카드 안의 사용량: 한도 창(5시간·7일…)마다 사용 %, 막대, 초기화 시각. 창이 둘이면 위아래로 쌓는다.
 function usageHtml(name: string) {
   const u = S.usage.get(name);
@@ -211,7 +218,7 @@ function usageHtml(name: string) {
   return `<div class="uws">${u.windows
     .map((w) => {
       const pct = Math.round(w.pct);
-      return `<div class="uw"><div class="uh"><span>${esc(w.label)}${w.resetsAt ? `<span class="rs">${when(w.resetsAt)} 초기화</span>` : ""}</span><b class="${pct >= 80 ? "hot" : ""}">${pct}%</b></div>
+      return `<div class="uw"><div class="uh"><span>${esc(w.label)}${w.resetsAt ? `<span class="rs">${when(w.resetsAt)} 초기화 · <span data-reset="${w.resetsAt}">${left(w.resetsAt)}</span></span>` : ""}</span><b class="${pct >= 80 ? "hot" : ""}">${pct}%</b></div>
         <span class="bar" role="meter" aria-label="${esc(w.label)} 사용량" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i class="${pct >= 80 ? "hot" : ""}" style="width:${Math.min(pct, 100)}%"></i></span></div>`;
     })
     .join("")}</div>`;
@@ -224,7 +231,19 @@ function renderMainAccount() {
   $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${m.limitedUntil ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
 }
 
+// 팝업이 열려 있는 동안만: 30초마다 사용량 새로고침, 1초마다 남은 시간 글자 갱신.
+let popTimers: number[] = [];
 const togglePop = (open: boolean) => {
+  if (open === !$("accPop").hidden) return;
+  popTimers.forEach(clearInterval);
+  popTimers = [];
+  if (open) {
+    loadUsage();
+    popTimers = [
+      window.setInterval(loadUsage, 30_000),
+      window.setInterval(() => document.querySelectorAll<HTMLElement>("[data-reset]").forEach((e) => (e.textContent = left(Number(e.dataset.reset)))), 1000),
+    ];
+  }
   $("accPop").hidden = !open;
   $("accMain").setAttribute("aria-expanded", String(open));
 };

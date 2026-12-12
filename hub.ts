@@ -296,8 +296,13 @@ export class Hub {
     return a;
   }
 
+  // 같은 이메일로 로그인된 폴더가 여럿이면 앞의 하나만 보인다. 다른 계정으로 다시 로그인하면 다시 보인다.
+  shown(): Account[] {
+    return this.accounts.filter((a, i) => !a.id || this.accounts.findIndex((b) => b.id === a.id) === i);
+  }
+
   accountStatus(now = Date.now()): AccountStatus[] {
-    return this.accounts.map((a) => ({ name: a.name, id: label(a), plan: a.plan, loggedIn: !!a.id, limitedUntil: this.isLimited(a.name, now) ? this.limitedUntil[a.name] : null }));
+    return this.shown().map((a) => ({ name: a.name, id: label(a), plan: a.plan, loggedIn: !!a.id, limitedUntil: this.isLimited(a.name, now) ? this.limitedUntil[a.name] : null }));
   }
 
   // 계정 우선순위를 바꾼다. 첫째가 메인. 진행 중인 채팅은 다음 메시지부터 따라간다.
@@ -800,7 +805,7 @@ export class Hub {
         return { name: a.name, error: errMsg(e) };
       }
     };
-    return Promise.all(this.accounts.map(one));
+    return Promise.all(this.shown().map(one));
   }
 
   // claude 명령을 그 계정 폴더로 실행한다(브라우저 OAuth 가 뜬다). 결과는 Claude Code 가 계정 폴더에 저장한다.

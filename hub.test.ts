@@ -469,3 +469,14 @@ test("discoverAccounts finds .claude folders and names them without dots and das
   fs.writeFileSync(path.join(home, ".claude-4"), "file");
   assert.deepEqual(discoverAccounts(home).map((a) => a.name), ["claude", "claude2", "claude3"]);
 });
+
+test("folders logged into the same email show once; a different login shows again", () => {
+  const login = (dir: string, email: string) => fs.writeFileSync(path.join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: email } }));
+  const [d1, d2, d3] = [tmp(), tmp(), path.join(tmp(), "none")];
+  login(d1, "me@example.com");
+  login(d2, "me@example.com");
+  const hub = new Hub({ accounts: [{ name: "a1", dir: d1 }, { name: "a2", dir: d2 }, { name: "a3", dir: d3 }] });
+  assert.deepEqual(hub.accountStatus().map((a) => a.name), ["a1", "a3"]);
+  hub.accounts[1].id = "other@example.com";
+  assert.deepEqual(hub.accountStatus().map((a) => a.name), ["a1", "a2", "a3"]);
+});
