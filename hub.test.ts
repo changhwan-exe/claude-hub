@@ -555,3 +555,16 @@ test("chatMarkdown: speaker headings only on change, tools as one line, thinking
   } as unknown as Chat;
   assert.equal(chatMarkdown(chat), ["# 제목", "", "폴더: `C:\\p`", "", "## 나", "", "질문", "", "## Claude", "", "답 1", "", "> 도구 `Read` (실패)", "", "답 2", "", "*계정 전환*", "", "## B 채팅", "", "일", ""].join("\n"));
 });
+
+test("prompt_suggestion reaches the screen only when the chat is idle", async () => {
+  const { hub } = makeHub(async function* (_acc, p) {
+    yield* done(`re:${p}`);
+    yield { type: "prompt_suggestion", suggestion: ` next after ${p} ` };
+  });
+  const sugs: string[] = [];
+  hub.emit = (ev, data) => ev === "suggest" && sugs.push((data as { text: string }).text);
+  const c = hub.create({ name: "A", cwd: tmp() });
+  await Promise.all([hub.send(c.id, "one"), hub.send(c.id, "two")]); // one 뒤에는 two 가 바로 시작돼 제안을 버린다
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sugs, ["next after two"]);
+});

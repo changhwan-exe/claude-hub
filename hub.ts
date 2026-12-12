@@ -572,6 +572,7 @@ export class Hub {
         env: envFor(account),
         resume: chat.sessionId ?? undefined,
         settingSources: ["user", "project", "local"],
+        promptSuggestions: true, // 차례마다 다음 프롬프트 예측(result 뒤에 prompt_suggestion 으로 온다)
         ...(plugins.length ? { plugins } : {}),
         // snapshot:false — 대화 중에 자동 모드를 켜고 꺼도 리드 지침이 바로 바뀌게(기본은 첫 요청 때 고정된다).
         systemPrompt: {
@@ -624,6 +625,8 @@ export class Hub {
           this.changed(chat);
         }
         this.record(chat, m);
+        // 대기열의 다음 차례가 이미 시작됐으면 늦게 온 제안은 버린다.
+        if (m.type === "prompt_suggestion" && !rt.current && m.suggestion.trim()) this.emit("suggest", { id: chat.id, text: m.suggestion.trim() });
         if (m.type === "result") {
           this.summarize(chat, m);
           this.finish(chat, m);

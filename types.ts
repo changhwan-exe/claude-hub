@@ -190,6 +190,7 @@ export interface Events {
   busy: { id: string; busy: boolean };
   chat: Chat;
   live: LiveInfo;
+  suggest: { id: string; text: string }; // 차례가 끝난 뒤 SDK 가 예측한 다음 프롬프트(입력창에서 Tab 으로 채움)
   removed: string;
   accounts: AccountStatus[];
 }

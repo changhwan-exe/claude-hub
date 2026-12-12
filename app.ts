@@ -150,6 +150,7 @@ const busySince = new Map<string, number>(); // 채팅 id → 작업을 시작�
 hub.on("busy", ({ id, busy }) => {
   busy ? S.busy.add(id) : S.busy.delete(id);
   busy ? busySince.has(id) || busySince.set(id, Date.now()) : (busySince.delete(id), stopping.delete(id));
+  if (busy) suggestions.delete(id); // 새 차례가 시작되면 지난 제안은 낡았다
   // 끝났는데 그 채팅을 보고 있지 않으면 안 읽음. 한도로 곧바로 이어 시작하면(busy 다시 true) 취소.
   !busy && (id !== S.cur || !document.hasFocus()) ? S.unread.add(id) : S.unread.delete(id);
   renderList();
@@ -713,7 +714,16 @@ function renderMeta() {
 }
 
 const stopping = new Set<string>(); // 중단을 눌렀고 아직 멈추지 않은 채팅
+// 다음 프롬프트 제안(CLI 처럼): 빈 입력창에 흐린 글씨로 보이고 Tab 으로 채운다.
+const suggestions = new Map<string, string>();
+const IDLE_HINT = $("input").placeholder;
+hub.on("suggest", ({ id, text }) => {
+  suggestions.set(id, text);
+  if (id === S.cur) renderComposer();
+});
 function renderComposer() {
+  const sug = S.cur && suggestions.get(S.cur);
+  $("input").placeholder = sug ? `${sug}   (Tab 으로 채우기)` : IDLE_HINT;
   const busy = !!S.cur && S.busy.has(S.cur);
   $("stop").hidden = !busy;
   const asked = !!S.cur && stopping.has(S.cur);
@@ -1183,6 +1193,7 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
   if ((!text && !S.attach.length) || !S.cur) return;
+  if (suggestions.delete(S.cur)) renderComposer();
   hub.call(sendNow ? "sendNow" : "send", S.cur, text || "(이미지)", S.attach.map(({ mediaType, data }) => ({ mediaType, data })));
   S.attach = [];
   renderAttach();
@@ -1198,6 +1209,15 @@ $("input").onkeydown = (e) => {
     const i = PERM_CYCLE.indexOf($("perm").value);
     $("perm").value = PERM_CYCLE[(i + 1) % PERM_CYCLE.length]; // 순환 밖 모드(-1)면 default 로
     return void savePerm();
+  }
+  // Tab: 빈 입력창이면 다음 프롬프트 제안을 채운다(고쳐서 보내거나 Enter 로 그대로 보낸다).
+  const sug = S.cur && suggestions.get(S.cur);
+  if (e.key === "Tab" && !e.shiftKey && !$("input").value && sug) {
+    e.preventDefault();
+    $("input").value = sug;
+    fitInput();
+    saveDraft();
+    return;
   }
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
     e.preventDefault();
