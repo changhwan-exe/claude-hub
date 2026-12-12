@@ -132,6 +132,10 @@
   .m.assistant pre { background: var(--code); padding: 10px; border-radius: 8px; overflow-x: auto; }
   .m.assistant code { font-family: Consolas, monospace; font-size: 15px; }
   .m.assistant a { color: var(--accent); }
+  /* 넓은 표는 답변 폭을 넘지 않고 가로로 스크롤 */
+  .m.assistant table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 8px 0; }
+  .m.assistant th, .m.assistant td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  .m.assistant th { background: var(--code); font-weight: 600; }
   .ask { max-width: 860px; margin: 0 auto 14px; border: 1px solid var(--warn); border-radius: 10px; padding: 10px 14px; }
   .ask fieldset { border: 0; padding: 0; margin: 0 0 12px; }
   .ask legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
