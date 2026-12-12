@@ -1,6 +1,6 @@
 {
   "name": "claude-hub",
-  "version": "0.1.0-beta.2",
+  "version": "0.1.0-beta.3",
   "description": "",
   "main": "main.ts",
   "scripts": {
@@ -29,7 +29,9 @@
   "build": {
     "appId": "io.github.changhwan-exe.claude-hub",
     "productName": "Claude Hub",
-    "extraMetadata": { "main": "out/main.js" },
+    "extraMetadata": {
+      "main": "out/main.js"
+    },
     "directories": {
       "output": "dist"
     },
