@@ -66,6 +66,26 @@ export interface Chat {
   lastCost?: number; // 마지막으로 본 누적 비용(차례별 비용 = 차이)
 }
 
+// 저장하지 않는 실행 상태: 대기 중인 메시지와 백그라운드로 도는 서브에이전트·셸.
+export interface QueuedMsg {
+  id: string;
+  text: string;
+  from: string | null;
+  images?: string[];
+  sent?: true; // 이미 도는 차례에 끼워 넣었다(다음 도구 결과 뒤에 모델이 읽는다). 취소할 수 없다
+}
+export interface BgTask {
+  id: string;
+  kind: "agent" | "shell";
+  label: string;
+  since: number;
+}
+export interface LiveInfo {
+  id: string; // 채팅 id
+  queue: QueuedMsg[];
+  tasks: BgTask[];
+}
+
 export interface Account {
   name: string;
   dir: string;
@@ -130,6 +150,7 @@ export interface State {
   accounts: AccountStatus[];
   busy: string[];
   asks: Ask[];
+  lives: LiveInfo[]; // 대기열·백그라운드 작업이 있는 채팅(화면 새로고침 뒤 복구용)
   models: ModelChoice[];
   efforts: string[];
   drafts: Record<string, string>; // 채팅 id → 보내지 않은 입력 글
@@ -154,6 +175,9 @@ export interface Api {
   pickFolder: () => string | null;
   create: (args: { cwd: string; name?: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }) => Chat;
   send: (chatId: string, text: string, images?: ImageIn[]) => void;
+  sendNow: (chatId: string, text: string, images?: ImageIn[]) => void; // 지금 차례를 중단하고 이 메시지를 맨 앞에
+  cancelQueued: (chatId: string, turnId: string) => void;
+  sendQueuedNow: (chatId: string, turnId: string) => void; // 대기 중인 메시지를 지금 차례를 끊고 바로 보냄
   image: (id: string) => string | null; // data URL
   commands: (chatId: string) => SlashInfo[];
   openAppWindow: (url: string) => void;
@@ -168,8 +192,11 @@ export interface Events {
   ask: Ask;
   busy: { id: string; busy: boolean };
   chat: Chat;
+  live: LiveInfo;
+  suggest: { id: string; text: string }; // 차례가 끝난 뒤 SDK 가 예측한 다음 프롬프트(입력창에서 Tab 으로 채움)
   removed: string;
   accounts: AccountStatus[];
+  output: { id: string; title: string; text: string }; // /usage 같은 로컬 명령의 출력(채팅에 남기지 않고 팝업으로)
 }
 
 export interface HubBridge {

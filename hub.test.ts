@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Hub, discoverAccounts, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS, chatMarkdown } from "./hub.ts";
+import { Hub, discoverAccounts, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, chatMarkdown } from "./hub.ts";
 import type { AskReply, Chat } from "./types.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
@@ -64,6 +64,7 @@ function fakeRun(reply: Reply, log: { account: string; resume: string | null }[]
       for await (const u of prompt) {
         const content = String(u.message.content);
         fs.appendFileSync(file, `${account}:${content}\n`);
+        if (u.priority === "next") continue; // 진짜 SDK 는 도는 차례에 합친다: 따로 답도 결과도 없다
         yield* reply(account, content);
       }
     })();
@@ -82,11 +83,200 @@ function makeHub(reply: Reply) {
   return { hub, log, accounts };
 }
 
-test("queued sends resolve 1:1 in order", async () => {
+test("compact and /clear show notices", async () => {
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "/compact") {
+      yield { type: "system", subtype: "status", status: "compacting" };
+      yield { type: "system", subtype: "status", status: null, compact_result: "success" };
+      yield { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 35025, post_tokens: 13832 } };
+    } else if (p === "/clear") yield { type: "conversation_reset", new_conversation_id: "s2" };
+    else yield { type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: "boom" };
+    yield { type: "result", is_error: false, result: "" };
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const notices = () => c.messages.filter((m) => m.role === "notice").map((m) => m.text);
+  await hub.send(c.id, "/compact");
+  assert.deepEqual(notices(), ["대화를 요약하는 중…", "대화를 요약했다(수동): 35k → 14k 토큰"]);
+  await hub.send(c.id, "/clear");
+  assert.match(notices()[2], /새 대화를 시작했다/);
+  await hub.send(c.id, "x");
+  assert.equal(notices()[3], "대화 요약 실패: boom");
+});
+
+test("/model, /effort, /rename change Hub settings without reaching the CLI; unknown values pass through", async () => {
+  const sent: string[] = [];
+  const { hub } = makeHub(async function* (_acc, p) { sent.push(p); yield* done(`re:${p}`); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  assert.match(await hub.send(c.id, "/model sonnet"), /Sonnet/);
+  assert.equal(await hub.send(c.id, "/effort high").then(() => c.effort), "high");
+  await hub.send(c.id, "/rename  새 제목 ");
+  assert.deepEqual([c.model, c.title], ["sonnet", "새 제목"]);
+  await hub.send(c.id, "/model default");
+  assert.equal(c.model, "");
+  assert.deepEqual(sent, []);
+  assert.equal(await hub.send(c.id, "/model nope"), "re:/model nope");
+  assert.deepEqual(sent, ["/model nope"]);
+});
+
+test("a message sent mid-turn is folded into the running turn and resolves with its result", async () => {
   const { hub } = makeHub(async function* (_acc, p) { yield* done(`re:${p}`); });
   const c = hub.create({ name: "A", cwd: tmp() });
   const [r1, r2] = await Promise.all([hub.send(c.id, "one"), hub.send(c.id, "two")]);
-  assert.deepEqual([r1, r2], ["re:one", "re:two"]);
+  assert.deepEqual([r1, r2], ["re:one", "re:one"]);
+  assert.deepEqual(c.messages.filter((m) => m.role === "user").map((m) => m.text), ["one", "two"]);
+  assert.equal(await hub.send(c.id, "three"), "re:three"); // 쉬는 중에 보내면 새 차례
+});
+
+test("a turn stopped with Esc ends without an error note; a real error still notes", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield { type: "result", is_error: true, subtype: "error_during_execution" };
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const errors = () => c.messages.filter((m) => m.role === "system" && m.text.startsWith("오류")).length;
+  const r1 = hub.send(c.id, "one");
+  hub.stop(c.id);
+  release();
+  await r1;
+  assert.equal(errors(), 0);
+  await hub.send(c.id, "two");
+  assert.equal(errors(), 1);
+});
+
+test("mid-turn messages show in the queue (not cancelable) until they reach the model; cancel resolves empty; sendNow goes first and interrupts", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const lives: { queue: { text: string; sent?: true }[] }[] = [];
+  hub.emit = (ev, data) => ev === "live" && lives.push(data as never);
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const users = () => c.messages.filter((m) => m.role === "user").map((m) => m.text);
+  const r1 = hub.send(c.id, "one");
+  const r2 = hub.send(c.id, "two");
+  const r3 = hub.send(c.id, "three");
+  assert.deepEqual(users(), ["one"]); // 끼워 넣은 둘·셋은 아직 모델에 안 닿았다
+  assert.deepEqual(lives.at(-1)!.queue.map((q) => [q.text, q.sent]), [["two", true], ["three", true]]);
+  hub.cancelQueued(c.id, hub.liveInfo(c).queue[0].id); // 이미 보낸 건 취소할 수 없다
+  assert.equal(hub.liveInfo(c).queue.length, 2);
+  let interrupted = 0;
+  hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
+  const r4 = hub.send(c.id, "now", null, [], true);
+  assert.equal(interrupted, 1);
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["now"]);
+  const r5 = hub.send(c.id, "drop", null, [], true);
+  hub.cancelQueued(c.id, hub.rt.get(c.id)!.queue[0].id);
+  assert.equal(await r5, "");
+  release();
+  assert.equal(await r1, "re:one"); // 새 메시지가 차례를 끊었으니 끼워 넣은 둘·셋은 다음 차례로 이어진다
+  assert.equal(hub.rt.get(c.id)!.current?.body, "two");
+  hub.finish(c, { result: "re:two" });
+  assert.deepEqual(await Promise.all([r2, r3, r4]), ["re:two", "re:two", "re:now"]);
+  assert.deepEqual(users(), ["one", "two", "three", "now"]);
+  assert.deepEqual(lives.at(-1)!.queue, []);
+});
+
+test("Ctrl+Enter on a mid-turn message interrupts the turn and the message carries over as the next turn", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const r1 = hub.send(c.id, "one");
+  const r2 = hub.send(c.id, "two"); // 끼워 넣음
+  let interrupted = 0;
+  hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
+  hub.sendQueuedNow(c.id, hub.liveInfo(c).queue[0].id);
+  assert.equal(interrupted, 1);
+  release();
+  assert.equal(await r1, "re:one"); // 끊긴 차례는 two 를 데려가지 않는다
+  const rt = hub.rt.get(c.id)!;
+  assert.equal(rt.current?.body, "two"); // two 가 새 차례, 작업 중 표시도 유지
+  assert.deepEqual(hub.liveInfo(c).queue, []);
+  assert.deepEqual(c.messages.filter((m) => m.role === "user").map((m) => m.text), ["one", "two"]);
+  hub.finish(c, { result: "re:two" });
+  assert.equal(await r2, "re:two");
+});
+
+test("sendQueuedNow moves a queued message to the front and interrupts the running turn", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const r1 = hub.send(c.id, "one");
+  let interrupted = 0;
+  hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
+  const ra = hub.send(c.id, "a", null, [], true);
+  const rb = hub.send(c.id, "b", null, [], true); // 큐: b, a
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["b", "a"]);
+  hub.sendQueuedNow(c.id, hub.rt.get(c.id)!.queue[1].id); // a 를 지금
+  assert.equal(interrupted, 3);
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["a", "b"]);
+  release();
+  assert.deepEqual(await Promise.all([r1, ra, rb]), ["re:one", "re:a", "re:b"]);
+  assert.deepEqual(c.messages.filter((m) => m.role === "user").map((m) => m.text), ["one", "a", "b"]);
+});
+
+test("local command output (synthetic reply to a / prompt) goes to a popup, not the chat", async () => {
+  const text = "Current session: 45% used\nCurrent week: 25% used";
+  const { hub } = makeHub(async function* (_acc, p) {
+    const model = p.startsWith("/") ? "<synthetic>" : "claude-x"; // /usage 는 합성 메시지로 온다
+    yield { type: "assistant", message: { model, content: [{ type: "text", text }] } };
+    yield { type: "result", is_error: false, result: text };
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const popups: { title: string; text: string }[] = [];
+  hub.emit = (ev, data) => ev === "output" && popups.push(data as never);
+  await hub.send(c.id, "/usage");
+  assert.deepEqual(popups.map((p) => [p.title, p.text]), [["/usage", text]]);
+  assert.equal(c.messages.filter((m) => m.role === "assistant").length, 0);
+  await hub.send(c.id, "평범한 질문"); // 일반 답변은 그대로 채팅에
+  assert.equal(popups.length, 1);
+  assert.equal(c.messages.filter((m) => m.role === "assistant").length, 1);
+});
+
+test("liveInfo gives the queue back after a screen reload (state snapshot)", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  assert.deepEqual(hub.liveInfo(c), { id: c.id, queue: [], tasks: [] });
+  const r1 = hub.send(c.id, "one");
+  const r2 = hub.send(c.id, "two");
+  assert.deepEqual(hub.liveInfo(c).queue.map((q) => q.text), ["two"]); // 화면을 새로 읽어도 대기 중인 "two" 를 다시 받는다
+  release();
+  await Promise.all([r1, r2]);
+  assert.deepEqual(hub.liveInfo(c).queue, []);
+});
+
+test("task_started/notification track background tasks; foreground ones stay hidden", () => {
+  const { hub } = makeHub(async function* (acc) { yield* done(acc); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const lives: { tasks: { label: string }[] }[] = [];
+  hub.emit = (ev, data) => ev === "live" && lives.push(data as never);
+  hub.record(c, asMsg({ type: "system", subtype: "task_started", task_id: "t1", description: "서버", task_type: "local_bash", is_backgrounded: true }));
+  hub.record(c, asMsg({ type: "system", subtype: "task_started", task_id: "t2", description: "탐색", subagent_type: "researcher", task_type: "local_agent", is_backgrounded: false }));
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["서버"]);
+  hub.record(c, asMsg({ type: "system", subtype: "task_updated", task_id: "t2", patch: { is_backgrounded: true } }));
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["서버", "탐색 (researcher)"]);
+  hub.record(c, asMsg({ type: "system", subtype: "task_notification", task_id: "t1", status: "completed" }));
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["탐색 (researcher)"]);
+  hub.stop(c.id); // 중단해도 백그라운드 작업은 남는다
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["탐색 (researcher)"]);
+  hub.ended(c, "세션이 끝났다"); // 세션이 닫히면 비운다
+  assert.deepEqual(lives.at(-1)!.tasks, []);
 });
 
 test("limit on one account moves the session to the other and continues", async () => {
@@ -153,7 +343,7 @@ test("a session that ends without a result fails that request and restarts on th
   assert.equal(starts, 2);
 });
 
-test("accounts follow priority: main first, next when limited, back to main when it frees", async () => {
+test("accounts follow priority: main first, next when limited, back to main once the cache has gone cold", async () => {
   const { hub, log } = makeHub(async function* (acc) { yield* done(acc); });
   hub.setOrder(["a2", "a1"]); // a2 가 메인
   const c = hub.create({ name: "A", cwd: tmp() });
@@ -162,8 +352,10 @@ test("accounts follow priority: main first, next when limited, back to main when
   hub.limitedUntil.a2 = Date.now() + 60_000; // 메인 한도 걸림
   assert.equal(await hub.send(c.id, "y"), "a1");
   hub.limitedUntil.a2 = 0; // 메인 한도 풀림
-  assert.equal(await hub.send(c.id, "z"), "a2");
-  assert.deepEqual(log.map((l) => l.account), ["a2", "a1", "a2"]);
+  assert.equal(await hub.send(c.id, "z"), "a1"); // 캐시가 살아 있으면 지금 계정 유지
+  hub.runtime(c).lastAt = Date.now() - 6 * 60_000; // 5분 넘게 쉼
+  assert.equal(await hub.send(c.id, "w"), "a2");
+  assert.deepEqual(log.map((l) => l.account), ["a2", "a1", "a2"]); // 같은 계정에 머문 "z" 는 세션을 다시 띄우지 않는다
 });
 
 test("changing model/effort restarts the same session with the new options", async () => {
@@ -177,7 +369,7 @@ test("changing model/effort restarts the same session with the new options", asy
   hub.setOptions(c.id, { model: "sonnet+opus", effort: "low" });
   await hub.send(c.id, "three");
   assert.deepEqual(seen, [
-    { model: "opus", effort: "medium", advisor: "opus", resume: null }, // 새 채팅 기본은 자동 모드
+    { model: undefined, effort: undefined, advisor: undefined, resume: null }, // 새 채팅 기본은 계정 설정
     { model: "sonnet", effort: "low", advisor: "opus", resume: "s1" },
   ]);
 });
@@ -233,18 +425,13 @@ test("mcpLogin runs the real CLI and reports failure for an unknown server", asy
   assert.match(r.output, /no-such-server/);
 });
 
-test("auto mode: lead Opus medium with role agents; manual effort overrides; old chats keep account settings", () => {
-  const auto = modelOptions({ account: "a1", model: "auto", effort: "" });
-  assert.equal(auto.opts.model, "opus");
-  assert.equal(auto.opts.effort, "medium");
-  assert.equal(auto.opts.agents, AGENTS);
-  assert.match(auto.lead, /리드/);
-  assert.deepEqual(Object.fromEntries(Object.entries(AGENTS).map(([k, a]) => [k, `${a.model}/${a.effort}`])), {
-    architect: "opus/high", coder: "sonnet/medium", worker: "haiku/low", researcher: "haiku/low",
-  });
-  assert.equal(modelOptions({ account: "a1", model: "auto", effort: "high" }).opts.effort, "high");
-  const old = modelOptions({ account: "a1" }); // model 필드가 없는 예전 채팅
-  assert.deepEqual([old.opts, old.lead], [{}, ""]);
+test("removed auto mode: unknown or old model ids fall back to account settings, also for saved chats", () => {
+  assert.deepEqual(modelOptions({ account: "a1", model: "auto", effort: "" }).opts, {});
+  assert.equal(modelOptions({ account: "a1", model: "opus", effort: "high" }).opts.effort, "high");
+  assert.deepEqual(modelOptions({ account: "a1" }).opts, {}); // model 필드가 없는 예전 채팅
+  const saved = { id: "x", name: "A", title: "", pin: null, cwd: tmp(), account: "a1", sessionId: null, model: "auto", effort: "", messages: [], todos: [] } as unknown as Chat;
+  new Hub({ chats: [saved], accounts: [{ name: "a1", dir: tmp() }] });
+  assert.equal(saved.model, "");
 });
 
 test("extraPlugins loads synced plugins the account lacks, from the other account", () => {
@@ -337,7 +524,9 @@ test("pinned account is used only by itself: waits when limited instead of falli
   hub.limitedUntil.a2 = 0;
   assert.equal(await hub.send(c.id, "z"), "a2"); // 풀리면 고정한 계정으로 복귀
   hub.setAccount(c.id, "");
-  assert.equal(await hub.send(c.id, "w"), "a1"); // 자동으로 되돌림
+  assert.equal(await hub.send(c.id, "w"), "a2"); // 고정을 풀어도 캐시가 살아 있으면 그대로
+  hub.runtime(c).lastAt = 0;
+  assert.equal(await hub.send(c.id, "v"), "a1"); // 식으면 우선순위대로
   hub.setAccount(c.id, "nope"); // 없는 계정은 자동으로
   assert.equal(c.pin, null);
 });
@@ -358,7 +547,7 @@ test("title comes from the first message, rename wins, new chats inherit model a
   assert.equal(d.account, hub.accounts[1].name); // 고정 계정으로 바로 시작
   assert.deepEqual([d.model, d.effort, d.pin, d.permissionMode], ["opus", "high", hub.accounts[1].name, "plan"]);
   const e = hub.create({ cwd: tmp(), pin: "없는계정" });
-  assert.deepEqual([e.model, e.effort, e.pin, e.permissionMode], ["auto", "", null, "default"]);
+  assert.deepEqual([e.model, e.effort, e.pin, e.permissionMode], ["", "", null, "default"]);
 });
 
 test("setArchived turns the flag on and off and saves", () => {
@@ -507,4 +696,17 @@ test("chatMarkdown: speaker headings only on change, tools as one line, thinking
     ],
   } as unknown as Chat;
   assert.equal(chatMarkdown(chat), ["# 제목", "", "폴더: `C:\\p`", "", "## 나", "", "질문", "", "## Claude", "", "답 1", "", "> 도구 `Read` (실패)", "", "답 2", "", "*계정 전환*", "", "## B 채팅", "", "일", ""].join("\n"));
+});
+
+test("prompt_suggestion reaches the screen only when the chat is idle", async () => {
+  const { hub } = makeHub(async function* (_acc, p) {
+    yield* done(`re:${p}`);
+    yield { type: "prompt_suggestion", suggestion: ` next after ${p} ` };
+  });
+  const sugs: string[] = [];
+  hub.emit = (ev, data) => ev === "suggest" && sugs.push((data as { text: string }).text);
+  const c = hub.create({ name: "A", cwd: tmp() });
+  await Promise.all([hub.send(c.id, "one"), hub.send(c.id, "two", null, [], true)]); // one 뒤에는 two 가 바로 시작돼 제안을 버린다
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(sugs, ["next after two"]);
 });

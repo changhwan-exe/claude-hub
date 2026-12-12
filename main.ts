@@ -112,6 +112,7 @@ app.whenReady().then(() => {
     accounts: hub.accountStatus(),
     busy: hub.chats.filter((c) => hub.rt.get(c.id)?.current).map((c) => c.id),
     asks: [...asks.values()].map((a) => a.req),
+    lives: hub.chats.map((c) => hub.liveInfo(c)).filter((l) => l.queue.length || l.tasks.length),
     models: MODELS.map(({ id, label }) => ({ id, label })),
     efforts: EFFORTS,
     drafts,
@@ -151,7 +152,10 @@ app.whenReady().then(() => {
   handle("pickFolder", async () => (await dialog.showOpenDialog(win!, { properties: ["openDirectory"] })).filePaths[0] ?? null);
   handle("create", (args) => hub.create(args));
   handle("send", (id, text, imgs) => void hub.send(id, text, null, imgs)); // 결과는 이벤트로 온다
-  handle("image", (id) => images.dataUrl(id));
+  handle("sendNow", (id, text, imgs) => void hub.send(id, text, null, imgs, true));
+  handle("cancelQueued", (id, turnId) => hub.cancelQueued(id, turnId));
+  handle("sendQueuedNow", (id, turnId) => hub.sendQueuedNow(id, turnId));
+  handle("image",(id) => images.dataUrl(id));
   handle("commands", (id) => hub.commands(id));
   handle("openAppWindow", (url) => openClaudeWeb(url));
   handle("stop", (id) => hub.stop(id));
@@ -194,12 +198,15 @@ app.whenReady().then(() => {
   win.on("focus", () => win?.flashFrame(false));
   win.webContents.on("did-finish-load", () => win?.webContents.setZoomLevel(view.zoom ?? 0));
   // 메뉴를 없애서 사라진 확대 단축키: Ctrl+= 크게, Ctrl+- 작게, Ctrl+0 원래대로.
+  // key 가 아니라 code(키 위치)로 본다: 한글 입력 중에는 key 가 "Process" 로 와서 안 먹힌다.
   win.webContents.on("before-input-event", (e, input) => {
-    if (input.type !== "keyDown" || !input.control || input.alt) return;
     const wc = win!.webContents;
-    const step = { "=": 0.5, "+": 0.5, "-": -0.5 }[input.key];
+    // Ctrl+R · F5: 화면(렌더러)만 다시 읽는다. 채팅 세션은 메인에 있어 끊기지 않는다.
+    if (input.type === "keyDown" && !input.alt && !input.shift && (input.code === "F5" || (input.control && input.code === "KeyR"))) return void (e.preventDefault(), wc.reload());
+    if (input.type !== "keyDown" || !input.control || input.alt) return;
+    const step = ({ Equal: 0.5, NumpadAdd: 0.5, Minus: -0.5, NumpadSubtract: -0.5 } as Record<string, number>)[input.code];
     if (step) wc.setZoomLevel(Math.min(3, Math.max(-3, wc.getZoomLevel() + step)));
-    else if (input.key === "0") wc.setZoomLevel(0);
+    else if (input.code === "Digit0" || input.code === "Numpad0") wc.setZoomLevel(0);
     else return;
     e.preventDefault();
     saveView();
