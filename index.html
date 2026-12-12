@@ -16,6 +16,8 @@
     --hl-kw: #e08f6e; --hl-str: #a5c26b; --hl-num: #d9b36c; --hl-com: #8f8c82; --hl-fn: #7fb5d6; --hl-ty: #b79ad9;
     color-scheme: dark;
     font: 16px/1.6 "Segoe UI", "Malgun Gothic", sans-serif;
+    --sans: "Segoe UI", "Malgun Gothic", sans-serif;
+    --mono: D2Coding, "Cascadia Mono", Consolas, "Malgun Gothic", monospace; /* 한글이 있는 글꼴을 먼저: 영문·한글 크기를 맞춘다 */
   }
   :root[data-theme="calm"] {
     --bg: #16171a; --panel: #1b1c20; --line: #2d2f35; --text: #eceef2; --dim: #9aa0ab;
@@ -127,10 +129,10 @@
   .m.user { display: flex; flex-direction: column; align-items: flex-end; }
   .m.user .b { background: var(--user); padding: 8px 14px; border-radius: 12px; white-space: pre-wrap; max-width: 80%; }
   .m .from { color: var(--accent); font-size: 14px; }
-  .m.tool { color: var(--dim); font: 14px/1.4 Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .m.tool { color: var(--dim); font: 14px/1.4 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .m.system { text-align: center; color: var(--warn); font-size: 14px; }
   .m.assistant pre { background: var(--code); padding: 10px; border-radius: 8px; overflow-x: auto; }
-  .m.assistant code { font-family: Consolas, monospace; font-size: 15px; }
+  .m.assistant code { font-family: var(--mono); font-size: 15px; }
   .m.assistant a { color: var(--accent); }
   /* 넓은 표는 답변 폭을 넘지 않고 가로로 스크롤 */
   .m.assistant table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 8px 0; }
@@ -150,10 +152,10 @@
   .ask .opt small { display: block; color: var(--dim); font-size: 14px; }
   .ask .opt input[type=text] { display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
   .ask button:disabled, #accounts button:disabled { opacity: .5; cursor: default; }
-  .ask pre { margin: 6px 0; font: 14px/1.4 Consolas, monospace; white-space: pre-wrap; max-height: 200px; overflow: auto; color: var(--dim); }
+  .ask pre { margin: 6px 0; font: 14px/1.4 var(--mono); white-space: pre-wrap; max-height: 200px; overflow: auto; color: var(--dim); }
   .ask .row { display: flex; gap: 8px; }
   .ask.perm .ph { margin-bottom: 6px; }
-  .ask.perm .arg { font: 14px Consolas, monospace; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ask.perm .arg { font: 14px var(--mono); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ask.perm pre { color: var(--text); background: var(--code); padding: 8px 10px; border-radius: 6px; max-height: 320px; }
   .ask.perm .row { margin-top: 10px; }
   .ask .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -161,7 +163,7 @@
   textarea { flex: 1; resize: none; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 46px; max-height: 200px; }
   #empty { margin: auto; color: var(--dim); text-align: center; }
   #empty .keys { display: grid; grid-template-columns: auto auto; gap: 4px 16px; margin: 18px auto 0; width: max-content; text-align: left; font-size: 14px; }
-  #empty dt { font: 13px Consolas, monospace; color: var(--text); background: var(--chip); border-radius: 6px; padding: 1px 8px; justify-self: end; }
+  #empty dt { font: 13px var(--mono); color: var(--text); background: var(--chip); border-radius: 6px; padding: 1px 8px; justify-self: end; }
   #empty dd { margin: 0; }
   [hidden] { display: none !important; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px 20px; width: min(560px, 90vw); }
@@ -177,25 +179,25 @@
   #mcpTable td.ok { color: var(--ok); }
   #mcpTable td.bad { color: var(--warn); }
   #mcpTable td.hint, #mcpTable td .hint { margin: 0; }
-  #mcpOut { white-space: pre-wrap; font: 14px/1.4 Consolas, monospace; color: var(--dim); max-height: 140px; overflow: auto; margin: 8px 0 0; }
+  #mcpOut { white-space: pre-wrap; font: 14px/1.4 var(--mono); color: var(--dim); max-height: 140px; overflow: auto; margin: 8px 0 0; }
   /* ---- 풍부한 채팅: 도구 카드 · diff · 생각 · 알림 · 차례 요약 · 아티팩트 · 이미지 · 코드 ---- */
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   /* 도구 줄: CLI 처럼 테두리 없이 흐린 한 줄. 실패만 경고색. */
-  .m.card, .m.tgroup { color: var(--dim); font: 14px/1.4 Consolas, monospace; }
+  .m.card, .m.tgroup { color: var(--dim); font: 14px/1.4 var(--mono); }
   .m.card.err > summary, .m.tgroup.err > summary { color: var(--warn); }
   :is(.m.card, .m.tgroup) > summary { cursor: pointer; padding: 1px 0; display: flex; gap: 8px; align-items: baseline; min-width: 0; list-style: none; }
   :is(.m.card, .m.tgroup) > summary::-webkit-details-marker { display: none; }
   :is(.m.card, .m.tgroup) > summary::before { content: "▸"; flex: none; transition: transform .1s; }
   :is(.m.card, .m.tgroup)[open] > summary::before { transform: rotate(90deg); }
   :is(.m.card, .m.tgroup) .tn { flex: none; }
-  :is(.m.card, .m.tgroup) .arg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; opacity: .8; }
+  :is(.m.card, .m.tgroup) .arg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   :is(.m.card, .m.tgroup) .st { flex: none; }
   .m.card.ok .st, .m.tgroup.ok .st { color: var(--ok); }
   .m.tgroup .inner { padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
   .m.card .body { padding: 0 0 6px 18px; color: var(--text); }
-  .m.card pre { margin: 6px 0 0; padding: 8px 10px; background: var(--code); border-radius: 6px; font: 14px/1.45 Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
+  .m.card pre { margin: 6px 0 0; padding: 8px 10px; background: var(--code); border-radius: 6px; font: 14px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
   .m.card pre.bad { color: var(--warn); }
-  .diff { font: 14px/1.45 Consolas, monospace; background: var(--code); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 360px; }
+  .diff { font: 14px/1.45 var(--mono); background: var(--code); border-radius: 6px; margin-top: 6px; overflow: auto; max-height: 360px; }
   .diff div { padding: 0 10px; white-space: pre-wrap; word-break: break-word; }
   .diff .add { background: var(--add-bg); color: var(--add-fg); } .diff .del { background: var(--del-bg); color: var(--del-fg); } .diff .ctx { color: var(--dim); }
   .diff .add::before { content: "+ "; } .diff .del::before { content: "- "; } .diff .ctx::before { content: "  "; }
@@ -209,12 +211,10 @@
   .m.turn { font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; margin-top: -6px; }
   .m.turn .acc { display: inline-flex; gap: 5px; align-items: center; }
   .m.turn .acc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-  #live { padding: 0 24px 10px; margin-top: -12px; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); } /* 입력창 아래 바짝 */
+  #live { padding: 0 24px 10px; margin-top: -12px; font: 13px var(--mono); color: var(--dim); } /* 입력창 아래 바짝 */
   #live > .foot { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   #live .foot .on { color: var(--accent); }
   #live > div { max-width: 860px; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #live > div.q { display: flex; } #live .q span { overflow: hidden; text-overflow: ellipsis; }
-  #live button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0 6px; }
   #todos { padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
   #todos details { max-width: 860px; margin: 0 auto; }
   #todos summary { cursor: pointer; font-size: 14px; color: var(--dim); }
@@ -259,7 +259,7 @@
   #slash { position: absolute; left: 24px; right: 24px; bottom: calc(100% - 6px); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; max-height: 290px; overflow: auto; z-index: 5; box-shadow: 0 6px 24px rgb(0 0 0 / .3); }
   #slash .it { display: flex; gap: 12px; padding: 6px 12px; cursor: pointer; align-items: baseline; }
   #slash .it[aria-selected="true"], #slash .it:hover { background: var(--hover); }
-  #slash .nm { font: 14px Consolas, monospace; color: var(--accent); flex: none; }
+  #slash .nm { font: 14px var(--mono); color: var(--accent); flex: none; }
   #slash .nm small { color: var(--dim); }
   #slash .ds { color: var(--dim); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #slash .pad { padding: 8px 12px; margin: 0; }
@@ -273,6 +273,133 @@
   #findbar button { padding: 2px 10px; }
   #findn { color: var(--dim); font-size: 14px; min-width: 3em; }
   #toBottom.ask { background: var(--warn); border-color: var(--warn); color: var(--on-warn); font-weight: 700; }
+
+  /* ==== 채팅: 기본은 Claude CLI 터미널 ==== */
+  main { background: var(--code); }
+  #msgs { font: 15px/1.7 var(--mono); padding: 16px 24px; }
+  header { background: var(--panel); padding: 8px 20px 10px; }
+  header .hrow:first-child::before { content: ""; flex: none; width: 44px; height: 12px; background: radial-gradient(circle at 6px 6px, #ff5f57 5px, transparent 5.5px), radial-gradient(circle at 22px 6px, #febc2e 5px, transparent 5.5px), radial-gradient(circle at 38px 6px, #28c840 5px, transparent 5.5px); }
+  #queue { max-width: 860px; width: calc(100% - 48px); margin: 6px auto 0; font: 14px/1.6 var(--mono); color: var(--dim); }
+  #queue .q { display: flex; align-items: baseline; gap: 8px; padding: 1px 10px; }
+  #queue .q > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #queue .qt { flex: none; font: 11px var(--sans); color: var(--on-accent); background: var(--dim); border-radius: 4px; padding: 0 5px; }
+  #queue button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0 6px; }
+  #queue button:hover { color: var(--text); }
+  .m { margin-bottom: 10px; }
+  .m.user { display: block; background: var(--user); border-radius: 4px; padding: 2px 10px 2px 3ch; text-indent: -2ch; }
+  .m.user .b { background: none; padding: 0; border-radius: 0; max-width: none; display: inline; }
+  .m.user .b::before { content: "> "; color: var(--dim); }
+  .m.user .imgs { justify-content: flex-start; text-indent: 0; }
+  .m.user .from { display: block; text-indent: 0; font-size: 13px; }
+  .m.assistant { padding-left: 2.6ch; }
+  .m.assistant::before { content: "⏺"; position: absolute; left: 0; top: 0; color: var(--text); }
+  .m.assistant > :first-child { margin-top: 0; }
+  .m.assistant :is(h1, h2, h3, h4) { font-size: inherit; font-weight: 700; margin: 12px 0 4px; }
+  .m.assistant code { font: inherit; }
+  .m.assistant :not(pre) > code { color: var(--hl-ty); }
+  .m.card, .m.tgroup { font: inherit; }
+  :is(.m.card, .m.tgroup) > summary::before { content: none; }
+  :is(.m.card, .m.tgroup) > summary { gap: 0; }
+  :is(.m.card, .m.tgroup) .st { width: 2.6ch; color: var(--dim); }
+  .m.card.run > summary .st, .m.tgroup.run > summary .st { animation: blink 1s steps(2) infinite; }
+  .m.card.ok > summary .st, .m.tgroup.ok > summary .st { color: var(--ok); }
+  .m.card.err > summary .st, .m.tgroup.err > summary .st { color: var(--warn); }
+  :is(.m.card, .m.tgroup) .tn { color: var(--text); }
+  :is(.m.card, .m.tgroup) .arg { color: var(--dim); }
+  .m.tgroup .tn { font-weight: 400; color: var(--dim); }
+  .m.tgroup .inner, .m.card .body { padding-left: 2ch; position: relative; }
+  .m.tgroup .inner::before, .m.card .body::before { content: "⎿"; position: absolute; left: 0; top: 0; color: var(--dim); }
+  .m.tgroup .inner { padding-left: 4ch; }
+  .m.thinking { font-size: inherit; font-style: italic; }
+  .m.thinking > summary { list-style: none; }
+  .m.thinking > summary::-webkit-details-marker { display: none; }
+  .m.notice, .m.system { text-align: left; font-size: inherit; padding-left: 2ch; }
+  .m.working, .m.turn { font-size: 13px; padding-left: 2ch; }
+  @keyframes blink { 50% { opacity: .25; } }
+
+  /* ==== Claude 데스크톱 앱식: 코드 블록 · 질문/승인 카드 · 아티팩트 · 이미지 · 입력창 ==== */
+  .code { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin: 8px 0; background: var(--code); }
+  .code .ch { display: flex; align-items: center; padding: 4px 6px 4px 12px; font: 12px var(--sans); color: var(--dim); border-bottom: 1px solid var(--line); background: var(--panel); }
+  .code .ch span { flex: 1; }
+  .code .copy { position: static; opacity: 1; border: 0; background: none; color: var(--dim); font: 12px var(--sans); padding: 2px 8px; border-radius: 6px; }
+  .code .copy:hover { background: var(--hover); color: var(--text); }
+  .m.assistant .code pre { margin: 0; border-radius: 0; background: none; padding: 10px 12px; }
+  .ask { font: 15px/1.5 var(--sans); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; background: var(--panel); box-shadow: 0 2px 10px rgb(0 0 0 / .18); }
+  .ask .chip { color: var(--dim); background: var(--chip); font-weight: 600; }
+  .ask .opt { border: 1px solid transparent; border-radius: 10px; padding: 8px 10px; margin-bottom: 2px; }
+  .ask .opt:hover { background: var(--hover); border-color: transparent; }
+  .ask .opt:has(input:checked) { background: var(--sel); border-color: var(--accent); }
+  .ask .opt.other { align-items: flex-start; }
+  .ask .opt.other textarea { flex: 1; min-height: 0; field-sizing: content; max-height: 200px; resize: none; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+  .ask .row button { border-radius: 10px; }
+  .m.art { border-radius: 14px; box-shadow: 0 2px 10px rgb(0 0 0 / .18); font-family: var(--sans); }
+  .imgs img { border-radius: 12px; }
+  #composer { display: block; margin: 8px auto 14px; padding: 0; max-width: 860px; width: calc(100% - 48px); background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 2px 12px rgb(0 0 0 / .18); font-family: var(--sans); }
+  #composer:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+  #composer #attach { padding: 12px 14px 0; }
+  #composer #input { display: block; width: 100%; background: none; border: 0; border-radius: 18px 18px 0 0; padding: 14px 16px 4px; min-height: 0; outline: none; }
+  #composer .cbar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 8px; }
+  #composer .cbar .sp { flex: 1; }
+  #composer .cbar select { border: 0; background-color: transparent; color: var(--dim); font-size: 13px; max-width: 200px; border-radius: 8px; }
+  #composer .cbar select:hover { background-color: var(--hover); color: var(--text); }
+  #attachBtn { width: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 20px; line-height: 1; color: var(--dim); }
+  #attachBtn:hover { background: var(--hover); color: var(--text); }
+  #send, #stop { width: 32px; height: 32px; padding: 0; border-radius: 10px; font-weight: 700; line-height: 1; }
+  #send { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  #stop { background: var(--text); border-color: var(--text); color: var(--bg); font-size: 12px; }
+  #slash { left: 0; right: 0; }
+  #live { margin-top: -6px; }
+
+  /* ==== 기본 컨트롤: 스크롤바 · select · 체크 · focus · 선택색 ==== */
+  :root { accent-color: var(--accent); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--line); border: 2px solid transparent; border-radius: 999px; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--dim); }
+  /* 목록 팝업까지 꾸미는 선택 상자(Chromium base-select) */
+  select, ::picker(select) { appearance: base-select; }
+  select { padding: 5px 8px 5px 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  select:hover, select:open { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+  select::picker-icon { color: var(--dim); transition: rotate .15s; }
+  select:open::picker-icon { rotate: 180deg; }
+  ::picker(select) { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin: 4px 0; box-shadow: 0 8px 28px rgb(0 0 0 / .4); color: var(--text); font: 14px var(--sans); max-height: 320px; }
+  select option { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; cursor: pointer; background: none; color: var(--text); }
+  select option:hover, select option:focus-visible { background: var(--hover); outline: none; }
+  select option:checked { background: var(--sel); }
+  select option::checkmark { content: "✓"; order: 1; margin-left: auto; color: var(--accent); }
+  /* 체크박스 · 라디오 */
+  input[type=checkbox], input[type=radio] { appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 1.5px solid var(--dim); background: transparent; display: inline-grid; place-content: center; cursor: pointer; vertical-align: middle; }
+  input[type=checkbox] { border-radius: 4px; } input[type=radio] { border-radius: 50%; }
+  input[type=checkbox]:checked { background: var(--accent); border-color: var(--accent); }
+  input[type=checkbox]:checked::after { content: ""; width: 4px; height: 8px; border: solid var(--on-accent); border-width: 0 2px 2px 0; rotate: 45deg; translate: 0 -1px; }
+  input[type=radio]:checked { border-color: var(--accent); }
+  input[type=radio]:checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  input:is([type=checkbox], [type=radio]):disabled { opacity: .5; cursor: default; }
+  :is(input, textarea, select):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+  #composer #input:focus-visible { outline: none; }
+  ::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+  /* ==== 명령 출력 팝업(/usage 등) ==== */
+  #out { width: min(720px, 92vw); max-height: 86vh; display: none; flex-direction: column; padding: 0; overflow: hidden; }
+  #out[open] { display: flex; }
+  #out .zh { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  #out .zh b { flex: 1; font-family: var(--mono); }
+  #out pre { margin: 0; padding: 14px 18px; overflow: auto; background: var(--code); font: 14px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  /* ==== 길어도 삐져나오지 않게 ==== */
+  #msgs { overflow-x: hidden; }
+  #msgs .m, .ask { overflow-wrap: anywhere; }
+  :is(.m.card, .m.tgroup) .tn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ask fieldset { min-width: 0; }
+  header .hrow { flex-wrap: wrap; }
+  header .meta { flex: 1 1 200px; }
+  header select, #composer .cbar select { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  header select { flex: 0 1 auto; min-width: 0; }
+  #composer .cbar { flex-wrap: wrap; }
+  #composer .cbar select { flex: 0 1 auto; min-width: 0; }
+  .ask .opt > span, .ask .opt.other textarea { min-width: 0; }
+  ::picker(select) { max-width: min(90vw, 420px); }
+  select option { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
@@ -295,20 +422,25 @@
     <header hidden>
       <div class="hrow"><input id="title" aria-label="채팅 제목 (고쳐 쓸 수 있음)" maxlength="80" spellcheck="false"><button id="newHere" title="이 폴더에서 새 채팅 시작 (Ctrl+N)">+ 새 채팅</button><button id="exportBtn" type="button" title="이 대화를 마크다운 파일로 저장">내보내기</button><button id="del">삭제</button></div>
       <div class="hrow"><span class="meta" id="meta"></span>
-        <select id="acct" aria-label="이 채팅의 계정" title="이 채팅이 쓸 계정. 자동은 한도에 걸리면 다음 계정으로 옮기고, 고정은 그 계정만 써서 한도가 풀릴 때까지 기다립니다"></select><select id="model" aria-label="모델"></select><select id="effort" aria-label="노력"></select><select id="perm" aria-label="권한 모드" title="도구 사용 권한. 입력창에서 Shift+Tab 으로 바꿉니다"></select></div>
+        <select id="acct" aria-label="이 채팅의 계정" title="이 채팅이 쓸 계정. 자동은 한도에 걸리면 다음 계정으로 옮기고, 고정은 그 계정만 써서 한도가 풀릴 때까지 기다립니다"></select><select id="perm" aria-label="권한 모드" title="도구 사용 권한. 입력창에서 Shift+Tab 으로 바꿉니다"></select></div>
     </header>
     <div id="findbar" role="search" hidden><input id="findq" type="text" placeholder="이 채팅에서 찾기" aria-label="이 채팅에서 찾기 (Enter 다음, Shift+Enter 이전, Esc 닫기)" spellcheck="false"><span id="findn" role="status"></span><button id="findPrev" type="button" aria-label="이전 찾기" title="이전 (Shift+Enter)">↑</button><button id="findNext" type="button" aria-label="다음 찾기" title="다음 (Enter)">↓</button><button id="findClose" type="button" aria-label="찾기 닫기" title="닫기 (Esc)">✕</button></div>
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
     <button id="toBottom" type="button" hidden></button>
+    <div id="queue" hidden></div>
     <form id="composer" hidden>
       <div id="attach" hidden></div>
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
-      <button id="attachBtn" type="button" title="이미지 첨부 (붙여넣기·끌어다 놓기도 돼요)" aria-label="이미지 첨부">🖼</button>
       <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
       <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령, ↑ 로 마지막 글)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
-      <button id="send">보내기</button>
-      <button id="stop" type="button" hidden title="작업 중단 (Esc)">중단 (Esc)</button>
+      <div class="cbar">
+        <button id="attachBtn" type="button" title="이미지 첨부 (붙여넣기·끌어다 놓기도 돼요)" aria-label="이미지 첨부">+</button>
+        <span class="sp"></span>
+        <select id="model" aria-label="모델"></select><select id="effort" aria-label="노력"></select>
+        <button id="stop" type="button" hidden title="작업 중단 (Esc)" aria-label="작업 중단">■</button>
+        <button id="send" title="보내기 (Enter)" aria-label="보내기">↑</button>
+      </div>
     </form>
     <div id="live" hidden></div>
   </main>
@@ -325,6 +457,10 @@
     <form method="dialog" style="text-align:right;margin-top:12px"><button>닫기</button></form>
   </dialog>
   <dialog id="lightbox" aria-label="이미지 크게 보기"><img alt="확대한 이미지"></dialog>
+  <dialog id="out" aria-labelledby="outTitle">
+    <div class="zh"><b id="outTitle"></b><button id="outClose" type="button">닫기</button></div>
+    <pre id="outText"></pre>
+  </dialog>
   <dialog id="zoom" aria-labelledby="zoomTitle">
     <div class="zh"><b id="zoomTitle"></b><button id="zoomClose" type="button">닫기</button></div>
     <iframe id="zoomFrame" sandbox="allow-scripts allow-forms allow-popups" title="아티팩트 크게 보기"></iframe>

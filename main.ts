@@ -198,8 +198,10 @@ app.whenReady().then(() => {
   // 메뉴를 없애서 사라진 확대 단축키: Ctrl+= 크게, Ctrl+- 작게, Ctrl+0 원래대로.
   // key 가 아니라 code(키 위치)로 본다: 한글 입력 중에는 key 가 "Process" 로 와서 안 먹힌다.
   win.webContents.on("before-input-event", (e, input) => {
-    if (input.type !== "keyDown" || !input.control || input.alt) return;
     const wc = win!.webContents;
+    // Ctrl+R · F5: 화면(렌더러)만 다시 읽는다. 채팅 세션은 메인에 있어 끊기지 않는다.
+    if (input.type === "keyDown" && !input.alt && !input.shift && (input.code === "F5" || (input.control && input.code === "KeyR"))) return void (e.preventDefault(), wc.reload());
+    if (input.type !== "keyDown" || !input.control || input.alt) return;
     const step = ({ Equal: 0.5, NumpadAdd: 0.5, Minus: -0.5, NumpadSubtract: -0.5 } as Record<string, number>)[input.code];
     if (step) wc.setZoomLevel(Math.min(3, Math.max(-3, wc.getZoomLevel() + step)));
     else if (input.code === "Digit0" || input.code === "Numpad0") wc.setZoomLevel(0);

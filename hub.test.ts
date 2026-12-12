@@ -153,6 +153,24 @@ test("queued messages enter the log only when their turn starts; cancel resolves
   assert.deepEqual(lives.at(-1)!.queue, []);
 });
 
+test("local command output (synthetic reply to a / prompt) goes to a popup, not the chat", async () => {
+  const text = "Current session: 45% used\nCurrent week: 25% used";
+  const { hub } = makeHub(async function* (_acc, p) {
+    const model = p.startsWith("/") ? "<synthetic>" : "claude-x"; // /usage 는 합성 메시지로 온다
+    yield { type: "assistant", message: { model, content: [{ type: "text", text }] } };
+    yield { type: "result", is_error: false, result: text };
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const popups: { title: string; text: string }[] = [];
+  hub.emit = (ev, data) => ev === "output" && popups.push(data as never);
+  await hub.send(c.id, "/usage");
+  assert.deepEqual(popups.map((p) => [p.title, p.text]), [["/usage", text]]);
+  assert.equal(c.messages.filter((m) => m.role === "assistant").length, 0);
+  await hub.send(c.id, "평범한 질문"); // 일반 답변은 그대로 채팅에
+  assert.equal(popups.length, 1);
+  assert.equal(c.messages.filter((m) => m.role === "assistant").length, 1);
+});
+
 test("task_started/notification track background tasks; foreground ones stay hidden", () => {
   const { hub } = makeHub(async function* (acc) { yield* done(acc); });
   const c = hub.create({ name: "A", cwd: tmp() });

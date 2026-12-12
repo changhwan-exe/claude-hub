@@ -620,7 +620,12 @@ export class Hub {
   record(chat: Chat, m: SDKMessage) {
     if (m.type === "assistant" && !m.parent_tool_use_id) {
       for (const b of m.message.content) {
-        if (b.type === "text" && b.text.trim()) this.note(chat, { role: "assistant", text: b.text, account: chat.account });
+        if (b.type === "text" && b.text.trim()) {
+          // /usage·/context 같은 로컬 명령의 출력은 model 이 "<synthetic>" 인 가짜 답변으로 온다. 채팅에 남기지 않고 팝업으로.
+          const cmd = /^\/(\S+)/.exec(this.rt.get(chat.id)?.current?.prompt ?? "")?.[1];
+          if (cmd && m.message.model === "<synthetic>") this.emit("output", { id: chat.id, title: `/${cmd}`, text: b.text });
+          else this.note(chat, { role: "assistant", text: b.text, account: chat.account });
+        }
         else if (b.type === "thinking" && b.thinking?.trim()) this.note(chat, { role: "thinking", text: b.thinking, account: chat.account });
         else if (b.type === "tool_use") this.toolUse(chat, b.id, b.name, (b.input ?? {}) as Record<string, unknown>);
       }
