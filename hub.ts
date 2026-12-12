@@ -386,11 +386,34 @@ export class Hub {
     this.changed(chat);
   }
 
+  // /model·/effort·/rename 은 CLI 안에서만 바뀌어 Hub 설정과 어긋나므로 Hub 설정을 바꾼다. 모르는 값이면 null(그대로 CLI 로 보낸다).
+  hubCommand(chat: Chat, body: string): string | null {
+    const [, cmd, arg = ""] = /^\/(model|effort|rename)\s+(.+)$/s.exec(body.trim()) ?? [];
+    const v = arg.trim();
+    const model = MODELS.find((m) => m.id === (v === "default" ? "" : v));
+    let text: string;
+    if (cmd === "model" && model) {
+      this.setOptions(chat.id, { model: model.id, effort: chat.effort ?? "" });
+      text = `모델을 ${model.label} 로 바꿨다. 다음 메시지부터 적용된다.`;
+    } else if (cmd === "effort" && EFFORTS.includes(v)) {
+      this.setOptions(chat.id, { model: chat.model ?? "", effort: v });
+      text = `노력 수준을 ${v} 로 바꿨다. 다음 메시지부터 적용된다.`;
+    } else if (cmd === "rename" && v) {
+      this.rename(chat.id, v);
+      text = `제목을 "${chat.title}" 로 바꿨다.`;
+    } else return null;
+    this.note(chat, { role: "user", text: body.trim() });
+    this.note(chat, { role: "notice", text, level: "info" });
+    return text;
+  }
+
   // 채팅에 메시지를 넣고, 그 차례의 최종 답변 텍스트로 끝나는 Promise. 작업 중이면 대기열에 두었다가 차례가 시작될 때 기록에 넣는다.
   // front: 지금 차례를 중단하고 큐 맨 앞에 넣는다.
   send(chatId: string, body: string, from: string | null = null, images: ImageIn[] = [], front = false): Promise<string> {
     const chat = this.find(chatId);
     if (!chat) return Promise.reject(new Error(`no chat ${chatId}`));
+    const handled = from ? null : this.hubCommand(chat, body);
+    if (handled) return Promise.resolve(handled);
     const sender = from ? this.find(from) : undefined;
     // 제목을 안 정했으면 첫 메시지 첫 줄로.
     if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
@@ -622,6 +645,16 @@ export class Hub {
       if (m.subtype === "informational") this.note(chat, { role: "notice", text: m.content, level: m.level });
       else if (m.subtype === "notification" && m.priority !== "low") this.note(chat, { role: "notice", text: m.text, level: m.priority === "medium" ? "notice" : "warning" });
       else if (m.subtype === "hook_response" && m.outcome !== "success") this.note(chat, { role: "notice", text: `훅 ${m.hook_name} ${m.outcome === "error" ? "실패" : "취소됨"}: ${(m.stderr || m.output).trim().slice(0, 300)}`, level: "warning" });
+      // compact(/compact 또는 자동): 시작·실패·끝. 끝나면 줄어든 토큰 수를 보인다.
+      else if (m.subtype === "status" && m.status === "compacting") this.note(chat, { role: "notice", text: "대화를 요약하는 중…", level: "info" });
+      else if (m.subtype === "status" && m.compact_result === "failed") this.note(chat, { role: "notice", text: `대화 요약 실패: ${m.compact_error ?? "이유 모름"}`, level: "warning" });
+      else if (m.subtype === "compact_boundary") {
+        const { trigger, pre_tokens, post_tokens } = m.compact_metadata;
+        const k = (n: number) => `${Math.round(n / 1000)}k`;
+        this.note(chat, { role: "notice", text: `대화를 요약했다(${trigger === "auto" ? "자동" : "수동"}): ${k(pre_tokens)}${post_tokens != null ? ` → ${k(post_tokens)}` : ""} 토큰`, level: "info" });
+      }
+    } else if (m.type === "conversation_reset") {
+      this.note(chat, { role: "notice", text: "새 대화를 시작했다. 위 내용은 Claude 가 더는 기억하지 않는다.", level: "info" });
     }
   }
 

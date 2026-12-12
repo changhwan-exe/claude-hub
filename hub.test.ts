@@ -82,6 +82,41 @@ function makeHub(reply: Reply) {
   return { hub, log, accounts };
 }
 
+test("compact and /clear show notices", async () => {
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "/compact") {
+      yield { type: "system", subtype: "status", status: "compacting" };
+      yield { type: "system", subtype: "status", status: null, compact_result: "success" };
+      yield { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 35025, post_tokens: 13832 } };
+    } else if (p === "/clear") yield { type: "conversation_reset", new_conversation_id: "s2" };
+    else yield { type: "system", subtype: "status", status: null, compact_result: "failed", compact_error: "boom" };
+    yield { type: "result", is_error: false, result: "" };
+  });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const notices = () => c.messages.filter((m) => m.role === "notice").map((m) => m.text);
+  await hub.send(c.id, "/compact");
+  assert.deepEqual(notices(), ["대화를 요약하는 중…", "대화를 요약했다(수동): 35k → 14k 토큰"]);
+  await hub.send(c.id, "/clear");
+  assert.match(notices()[2], /새 대화를 시작했다/);
+  await hub.send(c.id, "x");
+  assert.equal(notices()[3], "대화 요약 실패: boom");
+});
+
+test("/model, /effort, /rename change Hub settings without reaching the CLI; unknown values pass through", async () => {
+  const sent: string[] = [];
+  const { hub } = makeHub(async function* (_acc, p) { sent.push(p); yield* done(`re:${p}`); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  assert.match(await hub.send(c.id, "/model sonnet"), /Sonnet/);
+  assert.equal(await hub.send(c.id, "/effort high").then(() => c.effort), "high");
+  await hub.send(c.id, "/rename  새 제목 ");
+  assert.deepEqual([c.model, c.title], ["sonnet", "새 제목"]);
+  await hub.send(c.id, "/model default");
+  assert.equal(c.model, "");
+  assert.deepEqual(sent, []);
+  assert.equal(await hub.send(c.id, "/model nope"), "re:/model nope");
+  assert.deepEqual(sent, ["/model nope"]);
+});
+
 test("queued sends resolve 1:1 in order", async () => {
   const { hub } = makeHub(async function* (_acc, p) { yield* done(`re:${p}`); });
   const c = hub.create({ name: "A", cwd: tmp() });
