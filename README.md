@@ -28,19 +28,31 @@
 - **아티팩트 미리보기**: Claude 가 `claude-artifacts` 도구로 게시한 아티팩트를 채팅 안에서 바로 보여 줍니다(`크게 보기`, `claude.ai 에서 열기`, `앱 안 창`). 게시 때 내용을 앱 데이터 폴더의 `artifacts/` 에 복사해 두고 `hub-artifact://` 로 제공하며, 미리보기는 `allow-same-origin` 없는 sandbox iframe 에 `connect-src 'none'` 정책이라 앱 기능이나 외부 서버에 접근하지 못합니다.
 - **알림·슬래시 명령**: SDK 가 보내는 안내·알림·실패한 훅 메시지는 종류를 가리지 않고 알림 줄로 보여서, CLI 가 새 메시지를 추가해도 앱을 고치지 않아도 됩니다. 입력창에 `/` 를 치면 명령 이름·인자 힌트·설명 목록이 뜹니다(↑↓ 고르기, Tab·Enter 채우기, Esc 닫기).
 
-## 준비
+## 설치
 
-- Node.js 와 [Claude Code](https://claude.com/claude-code) 계정(구독 또는 API)
-- 쓸 계정마다 별도 설정 폴더로 한 번씩 로그인합니다.
+1. [Releases](../../releases) 에서 `Claude-Hub-Setup-<버전>.exe` 를 받아 실행합니다.
+2. 설치가 끝나면 바로 앱이 열립니다. 바탕화면과 시작 메뉴에 바로가기가 생깁니다.
 
-```bash
-# 예: ~/.claude-2 폴더를 쓰는 계정 로그인 (claude 안에서 /login)
-CLAUDE_CONFIG_DIR=~/.claude-2 claude
-```
+서명하지 않은 앱이라 SmartScreen 이 뜰 수 있습니다. **추가 정보 → 실행** 을 누르세요.
 
-PowerShell 에서는 `$env:CLAUDE_CONFIG_DIR = "$HOME\.claude-2"; claude`.
+Node.js 와 Claude Code 는 따로 설치하지 않아도 됩니다. 이미 Claude Code 를 쓰고 있다면 `~/.claude` 에 로그인된 계정이 자동으로 잡힙니다.
+처음 실행하면 계정 목록의 **로그인** 이나 **+ 계정 추가** 로 로그인하세요(브라우저가 열립니다).
 
-## 실행
+- 데이터(채팅, 설정)는 `%APPDATA%\claude-hub` 에 저장됩니다.
+- 업데이트는 새 설치 파일을 다시 실행하면 됩니다.
+- 삭제는 Windows 설정 > 앱 에서 합니다.
+
+## 계정 설정
+
+홈 폴더의 `.claude`, `.claude-*` 폴더가 있으면 계정으로 자동으로 찾습니다. 이름은 점과 대시를 뺀 것입니다(`.claude-2` → `claude2`, `.claude` → `claude`). 하나도 없으면 `~/.claude` 하나만 두니, 앱에서 로그인하세요.
+
+앱의 계정 목록에서 **+ 계정 추가** 로 계정을 더할 수도 있습니다(이름, 설정 폴더 → 브라우저 로그인). 추가한 계정은 앱 데이터 폴더의 `accounts.json` 에 저장됩니다. 계정은 로그인한 이메일(ID)로 표시되고, 로그인 전이거나 읽을 수 없으면 이름으로 표시됩니다.
+
+계정 순서(메인 지정)는 앱의 계정 목록에서 바꿀 수 있고 `order.json` 에 저장됩니다.
+
+## 개발
+
+Node.js 가 필요합니다.
 
 ```bash
 npm install
@@ -49,20 +61,7 @@ npm start
 
 `npm start` 는 화면 코드(`app.ts`, `preload.cts`)를 먼저 컴파일한 뒤 앱을 띄웁니다. 메인 프로세스(`main.ts`, `hub.ts`)는 Node 가 `.ts` 를 그대로 실행합니다. 타입 검사는 `npm run check` 입니다.
 
-## 계정 설정
-
-앱의 계정 목록에서 **+ 계정 추가** 로 계정을 더합니다(이름, 설정 폴더 → 브라우저 로그인). 추가한 계정은 앱 데이터 폴더의 `accounts.json` 에 저장됩니다. 계정은 로그인한 이메일(ID)로 표시되고, 로그인 전이거나 읽을 수 없으면 이름으로 표시됩니다.
-
-기본 계정은 `hub.ts` 의 `ACCOUNTS` 에 있습니다. 이름과 설정 폴더를 맞게 고쳐 쓰세요.
-
-```ts
-export const ACCOUNTS: Account[] = [
-  { name: "claude2", dir: path.join(os.homedir(), ".claude-2") },
-  { name: "claude3", dir: path.join(os.homedir(), ".claude-3") },
-];
-```
-
-계정 순서(메인 지정)는 앱의 계정 목록에서 바꿀 수 있고 `order.json` 에 저장됩니다.
+설치 파일은 `npm run dist` 로 만듭니다(`dist/Claude-Hub-Setup-<버전>.exe`). 메인 프로세스를 `out/` 에 JS 로 컴파일해 넣습니다. `v*` 태그를 올리면 GitHub Actions 가 검사 뒤 설치 파일을 만들어 릴리스에 붙입니다.
 
 ## 테스트
 
@@ -77,7 +76,7 @@ npm test
 - 아티팩트 미리보기는 게시 시점의 정적 복사본입니다. 이 앱이 만들지 않은 아티팩트나 claude.ai 의 커넥터·DB·Claude 호출 기능을 쓰는 아티팩트는 `claude.ai 에서 열기` 나 `앱 안 창`(처음 한 번 로그인)으로 열어야 제대로 동작합니다.
 - 터미널 전용 화면(상태줄, 스피너 등)은 SDK 가 주지 않아 보이지 않습니다.
 - 도구 결과·생각·`TodoWrite` 의 실제 모양은 SDK 문서 기준으로 만들었고, 실계정 세션으로는 아직 확인하지 못했습니다.
-- `package.json` 의 `main` 이 `main.ts` 라서 개발 실행(`npm start`)만 됩니다. 패키징 설정은 없습니다.
+- 설치 파일에 서명과 앱 아이콘이 없습니다(기본 Electron 아이콘).
 - 계정 삭제는 아직 없습니다. 앱 데이터 폴더의 `accounts.json` 에서 지우세요.
 - 질문 카드에 입력 중일 때 같은 채팅에 다른 화면 갱신이 오면 입력 칸의 커서가 풀릴 수 있습니다(입력 내용은 유지).
 - 한도 메시지는 SDK 이벤트 모양을 추정해 감지합니다. 실제 메시지는 앱 데이터 폴더의 `limits.log` 에 남습니다.
