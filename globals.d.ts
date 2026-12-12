@@ -3,7 +3,7 @@
 declare const hub: import("./types.ts").HubBridge;
 declare const marked: {
   parse(src: string, opts?: { async?: false }): string;
-  use(ext: { renderer?: Record<string, (token: { text: string; lang?: string }) => string | false> }): void;
+  use(ext: { breaks?: boolean; renderer?: Record<string, (token: { text: string; lang?: string }) => string | false> }): void;
 };
 declare const hljs: {
   getLanguage(name: string): unknown;

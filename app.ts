@@ -37,6 +37,7 @@ interface Els {
   addDlg: HTMLDialogElement;
   lightbox: HTMLDialogElement;
   zoom: HTMLDialogElement;
+  out: HTMLDialogElement;
   zoomFrame: HTMLIFrameElement;
   zoomClose: HTMLButtonElement;
   attachBtn: HTMLButtonElement;
@@ -48,12 +49,13 @@ const esc = (s: unknown) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCode
 // 답변 속 raw HTML 은 글자로 보여 준다(스크립트·이벤트 속성 차단).
 // 코드 블록은 문법 색(hljs, 색은 테마 변수)과 복사 버튼을 붙인다.
 marked.use({
+  breaks: true, // 한 줄 바꿈도 줄바꿈으로(/usage 같은 명령 출력이 한 덩어리로 뭉개지지 않게)
   renderer: {
     html: ({ text }) => esc(text),
     code: ({ text, lang }) => {
       const l = (lang ?? "").split(/\s/)[0];
       const body = l && hljs.getLanguage(l) ? hljs.highlight(text, { language: l, ignoreIllegals: true }).value : esc(text);
-      return `<div class="code"><button type="button" class="copy" data-copy aria-label="코드 복사">복사</button><pre><code class="hljs">${body}</code></pre></div>`;
+      return `<div class="code"><div class="ch"><span>${esc(l || "code")}</span><button type="button" class="copy" data-copy aria-label="코드 복사">복사</button></div><pre><code class="hljs">${body}</code></pre></div>`;
     },
   },
 });
@@ -156,6 +158,12 @@ hub.on("busy", ({ id, busy }) => {
   renderList();
   if (id === S.cur) renderComposer(), renderMsgs();
 });
+hub.on("output", ({ title, text }) => {
+  $("outTitle").textContent = title;
+  $("outText").textContent = text;
+  if (!$("out").open) $("out").showModal();
+});
+$("outClose").onclick = () => $("out").close();
 hub.on("accounts", (a) => {
   S.accounts = a;
   renderAccounts();
@@ -184,6 +192,9 @@ const NEW_MARK = '<span class="new" title="안 읽은 답변이 있어요">●</
 const BUSY_MARK = '<span class="dot" title="작업 중"></span>';
 
 // 마지막 활동 시각: 오늘이면 "14:05", 아니면 "12/3". 시각이 기록되기 전 메시지뿐이면 비운다.
+// 정렬용 최근 활동 시각. 메시지 없는 새 채팅은 맨 위, 시각 기록 전 메시지뿐이면 맨 아래.
+const activity = (c: Chat) => (c.messages.length ? (c.messages.findLast((m) => m.at)?.at ?? 0) : Infinity);
+
 function lastAt(c: Chat) {
   const at = c.messages.findLast((m) => m.at)?.at;
   if (!at) return "";
@@ -213,7 +224,8 @@ function renderList() {
   const q = $("search").value.trim().toLowerCase();
   const groups = new Map<string, Chat[]>();
   const archived: Chat[] = [];
-  for (const c of S.chats.values()) if (!q || matches(c, q)) c.archived ? archived.push(c) : groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
+  const byRecent = [...S.chats.values()].sort((a, b) => activity(b) - activity(a)); // 묶음 순서도 가장 최근 채팅을 따른다
+  for (const c of byRecent) if (!q || matches(c, q)) c.archived ? archived.push(c) : groups.set(c.cwd, [...(groups.get(c.cwd) ?? []), c]);
   if (q && !groups.size && !archived.length) return void ($("list").innerHTML = `<p class="none">찾는 채팅이 없어요: ${esc(q)}</p>`);
   const open = !!q || S.collapsed.has(ARCHIVE); // 보관함만 반대로: 키가 있으면 펼침(기본 접힘)
   $("list").innerHTML = [...groups]
@@ -237,6 +249,8 @@ function renderList() {
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 // 초기화 시각을 "오늘 14:45" / "내일 09:00" / "12/18 09:00" 로.
+// 한도는 풀리는 시각이 지나도 계정 목록이 다시 오지 않으니 지금 시각으로 다시 본다.
+const limited = (a: { limitedUntil: number | null }) => (a.limitedUntil ?? 0) > Date.now();
 function when(ms: number) {
   const day = Math.round((new Date(ms).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
   const d = new Date(ms);
@@ -270,7 +284,7 @@ function usageHtml(name: string) {
 function renderMainAccount() {
   const m = S.accounts[0];
   if (!m) return ($("accMain").textContent = "계정 없음");
-  $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${m.limitedUntil ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
+  $("accMain").innerHTML = `<span class="lab">메인</span><span class="id">${esc(m.id)}</span>${m.plan ? `<span class="plan">${esc(m.plan)}</span>` : ""}${limited(m) ? '<span class="lim">한도</span>' : ""}<span class="caret" aria-hidden="true">▴</span>`;
 }
 
 // 팝업이 열려 있는 동안만: 30초마다 사용량 새로고침, 1초마다 남은 시간 글자 갱신.
@@ -313,7 +327,7 @@ function renderAccounts() {
   $("refreshUse").disabled = S.usageLoading;
   $("accList").innerHTML = S.accounts
     .map((a, i) => {
-      const st = a.limitedUntil ? `<span class="stt limited">한도에 걸림 · ${when(a.limitedUntil)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
+      const st = limited(a) ? `<span class="stt limited">한도에 걸림 · ${when(a.limitedUntil!)} 에 풀림</span>` : '<span class="stt">사용 가능</span>';
       const login = a.loggedIn ? "" : `<button data-login="${esc(a.name)}">로그인</button>`;
       const toMain = i === 0 ? "" : `<button data-main="${esc(a.name)}" title="이 계정을 먼저 쓰도록 메인으로 지정">메인으로</button>`;
       return `<div class="acard ${i === 0 ? "ismain" : ""}">
@@ -350,7 +364,7 @@ function msgHtml(m: Message, i: number): string {
     case "tool":
       return toolHtml(m);
     case "thinking":
-      return `<details class="m thinking"><summary>생각 (${m.text.length}자)</summary><div class="tx">${esc(m.text)}</div></details>`;
+      return `<details class="m thinking"><summary>✻ 생각 (${m.text.length}자)</summary><div class="tx">${esc(m.text)}</div></details>`;
     case "notice":
       return `<div class="m notice ${m.level ?? "notice"}">${esc(m.text)}</div>`;
     case "turn":
@@ -417,19 +431,23 @@ function toolHtml(m: Message): string {
   const quiet = !r?.isError && ["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(t.name);
   const resImgs = imgsHtml(r?.images, "도구가 만든 이미지");
   const res = r && !quiet && (r.text || resImgs) ? `${r.text ? `<pre class="${r.isError ? "bad" : ""}">${esc(r.text)}</pre>` : ""}${resImgs}` : "";
-  const icon = { run: ["…", "실행 중"], ok: ["✓", "성공"], err: ["✕", "실패"] }[state];
-  return `<details class="m card ${state}" ${r?.isError ? "open" : ""}><summary><span class="st" role="img" aria-label="${icon[1]}">${icon[0]}</span><span class="tn">${esc(toolLabel(t.name))}</span><span class="arg" title="${esc(arg)}">${esc(arg)}</span></summary><div class="body">${body}${res}</div></details>`;
+  const label = { run: "실행 중", ok: "성공", err: "실패" }[state];
+  return `<details class="m card ${state}" ${r?.isError ? "open" : ""}><summary><span class="st" role="img" aria-label="${label}">⏺</span><span class="tn">${esc(toolLabel(t.name))}</span><span class="arg" title="${esc(arg)}">${arg ? `(${esc(arg)})` : ""}</span></summary><div class="body">${body}${res}</div></details>`;
 }
+
+// 묶음 요약의 동사(# 자리에 개수). 모르는 도구는 "이름 #".
+const VERBS: Record<string, string> = { Read: "파일 #개 읽음", Bash: "명령 #개 실행", Edit: "파일 #개 수정", MultiEdit: "파일 #개 수정", Write: "파일 #개 수정", NotebookEdit: "파일 #개 수정", Grep: "#번 검색", Glob: "#번 검색", WebSearch: "웹 #번 검색", WebFetch: "웹 페이지 #개 읽음", Agent: "에이전트 #개 실행", Task: "에이전트 #개 실행" };
+const toolVerb = (n: string) => VERBS[n] ?? `${toolLabel(n)} #`;
 
 // shortcut: 묶음에 도구가 늘면 통째로 다시 그려 안쪽에서 펼쳐 둔 줄은 접힌다. 거슬리면 patch 를 안쪽까지 재귀로.
 function toolGroupHtml(ms: Message[]): string {
   const rs = ms.map((m) => m.tool!.result);
   const state = rs.some((r) => r?.isError) ? "err" : rs.some((r) => !r) ? "run" : "ok";
   const counts = new Map<string, number>();
-  for (const m of ms) { const n = toolLabel(m.tool!.name); counts.set(n, (counts.get(n) ?? 0) + 1); }
-  const kinds = [...counts].map(([n, k]) => `${n} ${k}`).join(", ");
-  const icon = { run: ["…", "실행 중"], ok: ["✓", "성공"], err: ["✕", "실패 있음"] }[state];
-  return `<details class="m tgroup ${state}" ${state === "err" ? "open" : ""}><summary><span class="st" role="img" aria-label="${icon[1]}">${icon[0]}</span><span class="tn">도구 ${ms.length}개</span><span class="arg">${esc(kinds)}</span></summary><div class="inner">${ms.map(toolHtml).join("")}</div></details>`;
+  for (const m of ms) { const n = toolVerb(m.tool!.name); counts.set(n, (counts.get(n) ?? 0) + 1); }
+  const kinds = [...counts].map(([n, k]) => n.replace("#", String(k))).join(", ");
+  const label = { run: "실행 중", ok: "성공", err: "실패 있음" }[state];
+  return `<details class="m tgroup ${state}" ${state === "err" ? "open" : ""}><summary><span class="st" role="img" aria-label="${label}">⏺</span><span class="tn">${esc(kinds)}${state === "run" ? " …" : ""}</span></summary><div class="inner">${ms.map(toolHtml).join("")}</div></details>`;
 }
 
 const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
@@ -493,7 +511,7 @@ function renderMsgs() {
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const asks = [...S.asks.values()].filter((a) => a.chatId === S.cur).map((a) => (a.toolName === "AskUserQuestion" ? questionHtml(a) : a.toolName === "ExitPlanMode" ? planAskHtml(a) : toolAskHtml(a)));
   // 질문 카드의 "기타" 칸에 쓰는 중이면, 카드가 다시 그려져도 커서를 그 자리로 돌려놓는다.
-  const typing = document.activeElement instanceof HTMLInputElement && box.contains(document.activeElement) && document.activeElement.matches("[data-other]") ? document.activeElement : null;
+  const typing = document.activeElement instanceof HTMLTextAreaElement && box.contains(document.activeElement) && document.activeElement.matches("[data-other]") ? document.activeElement : null;
   const fs = typing?.closest<HTMLElement>("fieldset[data-qid]");
   const caret = [typing?.selectionStart ?? 0, typing?.selectionEnd ?? 0] as const;
   const working = S.busy.has(c.id) ? ['<div class="m working" role="status"><span class="dot" aria-hidden="true"></span>작업 중 <span data-elapsed aria-hidden="true"></span></div>'] : [];
@@ -508,7 +526,7 @@ function renderMsgs() {
   patch(box, [...items, ...working, ...asks]);
   tickElapsed();
   if (typing && fs && !typing.isConnected) {
-    const again = box.querySelector<HTMLInputElement>(`fieldset[data-qid="${fs.dataset.qid}"][data-qi="${fs.dataset.qi}"] [data-other]`);
+    const again = box.querySelector<HTMLTextAreaElement>(`fieldset[data-qid="${fs.dataset.qid}"][data-qi="${fs.dataset.qi}"] [data-other]`);
     again?.focus();
     again?.setSelectionRange(...caret);
   }
@@ -538,6 +556,7 @@ hub.on("live", (l) => {
   if (l.id === S.cur) renderLive();
 });
 let liveHtml = "";
+let queueHtml = "";
 function renderLive() {
   const c = curChat();
   const l = c && live.get(c.id);
@@ -554,7 +573,8 @@ function renderLive() {
     }
   }
   for (const t of l?.tasks ?? []) row(t.kind === "agent" ? "Agent" : "백그라운드 셸", t.label, t.since);
-  for (const q of l?.queue ?? []) rows.push(`<div class="q"><span>대기 중 · ${q.from ? `[${esc(q.from)}] ` : ""}${esc(q.text.split("\n")[0])}${q.images?.length ? " 🖼" : ""}</span><button type="button" data-cancel="${esc(q.id)}" aria-label="대기 취소" title="대기 취소">×</button></div>`);
+  // 대기 메시지는 CLI·데스크톱 앱처럼 입력창 바로 위에.
+  const queued = (l?.queue ?? []).map((q) => `<div class="q"><span class="qt">대기</span><span>&gt; ${q.from ? `[${esc(q.from)}] ` : ""}${esc(q.text.split("\n")[0])}${q.images?.length ? " 🖼" : ""}</span><button type="button" data-cancel="${esc(q.id)}" aria-label="대기 취소" title="대기 취소">×</button></div>`).join("");
   // 맨 위 한 줄은 항상(CLI 입력창 아래 줄처럼): 쉴 때는 권한 모드, 작업 중이면 경과·백그라운드 수·단축키.
   const busy = !!c && S.busy.has(c.id);
   const bg = l?.tasks.length ?? 0;
@@ -565,9 +585,11 @@ function renderLive() {
   const html = `<div class="foot">${foot}</div>${rows.join("")}`;
   $("live").hidden = !c;
   if (html !== liveHtml) $("live").innerHTML = liveHtml = html;
+  $("queue").hidden = !c || !queued;
+  if (queued !== queueHtml) $("queue").innerHTML = queueHtml = queued;
   tickElapsed();
 }
-$("live").onclick = (e) => {
+$("queue").onclick = (e) => {
   const id = (e.target as HTMLElement).closest<HTMLElement>("[data-cancel]")?.dataset.cancel;
   if (id && S.cur) hub.call("cancelQueued", S.cur, id);
 };
@@ -605,7 +627,7 @@ function richClick(t: HTMLElement): boolean {
   const copy = t.closest<HTMLElement>("[data-copy], [data-copymsg]");
   if (copy) {
     const i = copy.dataset.copymsg;
-    const txt = i !== undefined ? (curChat()?.messages[Number(i)]?.text ?? "") : (copy.parentElement?.querySelector("code")?.textContent ?? "");
+    const txt = i !== undefined ? (curChat()?.messages[Number(i)]?.text ?? "") : (copy.closest(".code")?.querySelector("code")?.textContent ?? "");
     navigator.clipboard.writeText(txt).then(() => {
       copy.textContent = "복사됨";
       setTimeout(() => (copy.textContent = "복사"), 1200);
@@ -669,7 +691,7 @@ function questionHtml(a: Ask) {
         .join("");
       return `<fieldset data-qid="${a.id}" data-qi="${qi}" ${qi === qStep(a) ? "" : "hidden"}><legend><span class="chip">${esc(q.header)}</span> ${esc(q.question)}</legend>${opts}
         <label class="opt other"><input type="${type}" name="${name}" data-otheron ${p?.otherOn ? "checked" : ""}>
-          <b>기타</b><input type="text" data-other aria-label="직접 입력" placeholder="직접 입력" value="${esc(p?.other ?? "")}"></label></fieldset>`;
+          <b>기타</b><textarea data-other rows="1" aria-label="직접 입력" placeholder="직접 입력">${esc(p?.other ?? "")}</textarea></label></fieldset>`;
     })
     .join("");
   const n = questionsOf(a).length;
@@ -709,7 +731,7 @@ function renderMeta() {
   const now = S.accounts.find((a) => a.name === c.account);
   $("acct").innerHTML =
     `<option value="">자동 · 지금 ${esc(now?.id ?? c.account)}</option>` +
-    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${a.limitedUntil ? ` (한도 · ${when(a.limitedUntil)} 풀림)` : ""}</option>`).join("");
+    S.accounts.map((a) => `<option value="${esc(a.name)}">${esc(a.id)}${limited(a) ? ` (한도 · ${when(a.limitedUntil!)} 풀림)` : ""}</option>`).join("");
   $("acct").value = c.pin ?? "";
 }
 
@@ -728,7 +750,7 @@ function renderComposer() {
   $("stop").hidden = !busy;
   const asked = !!S.cur && stopping.has(S.cur);
   $("stop").disabled = asked;
-  $("stop").textContent = asked ? "중단 중…" : "중단 (Esc)";
+  $("stop").title = asked ? "중단 중…" : "작업 중단 (Esc)";
   renderLive(); // 작업 중 안내(Enter 대기열 · Ctrl+Enter · Esc)는 입력창 아래 상태줄이 보여 준다
 }
 
@@ -1031,7 +1053,7 @@ const qpick = (e: Event) => {
   const t = e.target as HTMLElement;
   const fs = t.closest<HTMLFieldSetElement>("fieldset[data-qid]");
   if (!fs) return;
-  const other = fs.querySelector<HTMLInputElement>("[data-other]")!;
+  const other = fs.querySelector<HTMLTextAreaElement>("[data-other]")!;
   const otherOn = fs.querySelector<HTMLInputElement>("[data-otheron]")!;
   if (t === other && other.value) otherOn.checked = true; // 라디오면 보기 선택이 풀린다
   const id = fs.dataset.qid!;
@@ -1169,8 +1191,9 @@ async function updateSlash() {
     if (S.cur !== chatId || !slashTyping($("input").value)) return closeSlash();
   }
   const q = $("input").value.slice(1).toLowerCase();
-  const starts = (c: SlashInfo) => Number(c.name.toLowerCase().startsWith(q));
-  slashItems = list.filter((c) => c.name.toLowerCase().includes(q)).sort((a, b) => starts(b) - starts(a)).slice(0, 8);
+  // 정확히 일치 > 앞부분 일치 > 포함. 같은 등급이면 이름이 짧은 것 먼저(/usage 가 /usage-credit 보다 위).
+  const rank = (c: SlashInfo) => { const n = c.name.toLowerCase(); return n === q ? 2 : n.startsWith(q) ? 1 : 0; };
+  slashItems = list.filter((c) => c.name.toLowerCase().includes(q)).sort((a, b) => rank(b) - rank(a) || a.name.length - b.name.length).slice(0, 8);
   slashSel = Math.min(slashSel, Math.max(0, slashItems.length - 1));
   renderSlash();
 }
@@ -1193,6 +1216,14 @@ $("composer").onsubmit = (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
   if ((!text && !S.attach.length) || !S.cur) return;
+  // /usage 는 CLI 처럼 대기열도 세션도 거치지 않고 바로: 왼쪽 프로필 팝업의 사용량을 연다. 하던 작업은 그대로 돈다.
+  if (/^\/usage\s*$/.test(text) && !S.attach.length) {
+    $("input").value = "";
+    $("input").style.height = "";
+    saveDraft();
+    closeSlash();
+    return togglePop(true);
+  }
   if (suggestions.delete(S.cur)) renderComposer();
   hub.call(sendNow ? "sendNow" : "send", S.cur, text || "(이미지)", S.attach.map(({ mediaType, data }) => ({ mediaType, data })));
   S.attach = [];

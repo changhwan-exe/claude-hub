@@ -1,6 +1,6 @@
 // 여러 Claude 계정을 한 계정처럼: 채팅마다 Agent SDK 세션 하나, 한도가 걸리면 다른 계정으로 세션을 옮겨 이어간다.
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
-import type { AgentDefinition, EffortLevel, McpSdkServerConfigWithInstance, PermissionMode, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, McpSdkServerConfigWithInstance, PermissionMode, PermissionResult, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import fs from "node:fs";
 import os from "node:os";
@@ -68,6 +68,7 @@ export function discoverAccounts(home: string): Account[] {
 export const ACCOUNTS: Account[] = discoverAccounts(os.homedir());
 
 const FIVE_HOURS = 5 * 3600_000;
+const CACHE_TTL = 5 * 60_000; // 프롬프트 캐시 기본 수명
 const ARTIFACT_PUBLISH = /claude-artifacts__(publish_version|publish_files|edit_version)$/;
 const CONTINUE = "(계정 사용 한도로 직전 작업이 중단돼 다른 계정으로 옮겨 왔다. 중단된 곳부터 이어서 계속해라.)";
 
@@ -125,65 +126,18 @@ export function chatMarkdown(chat: Chat): string {
   return out.join("\n");
 }
 
-// 자동 모드의 역할 에이전트. 역할에 필요한 도구만 줘서(MCP·스킬 제외) 맡길 때마다 드는 시작 비용을 줄인다.
-const READ = ["Read", "Glob", "Grep"];
-const REPORT = "끝나면 바꾼 파일, 확인한 것, 남은 문제를 짧게 보고하라.";
-export const AGENTS: Record<string, AgentDefinition> = {
-  architect: {
-    description: "구조 설계, 여러 모듈에 걸친 변경 계획, 원인이 불분명한 어려운 버그 분석. 코드는 고치지 않고 설계안·원인·단계별 계획을 보고한다.",
-    prompt: `너는 설계 담당이다. 코드를 읽고 근거를 들어 설계안이나 원인과 단계별 계획을 낸다. 파일은 고치지 않는다. ${REPORT}`,
-    model: "opus",
-    effort: "high",
-    tools: [...READ, "WebSearch", "WebFetch"],
-  },
-  coder: {
-    description: "무엇을 만들지 정해진 구현 작업: 여러 파일에 걸친 구현·수정, 테스트 작성과 실행.",
-    prompt: `너는 구현 담당이다. 맡은 범위만 구현하고 테스트로 확인한다. 설계가 애매하거나 막히면 advisor 도구로 조언을 받는다. ${REPORT}`,
-    model: "sonnet",
-    effort: "medium",
-    tools: [...READ, "Edit", "Write", "Bash", "PowerShell", "advisor"],
-  },
-  worker: {
-    description: "판단이 거의 필요 없는 반복 작업: 일괄 이름 바꾸기, 포맷 정리, 같은 패턴의 단순 치환.",
-    prompt: `너는 반복 작업 담당이다. 지시한 패턴대로만 바꾸고 다른 것은 건드리지 않는다. ${REPORT}`,
-    model: "haiku",
-    effort: "low",
-    tools: [...READ, "Edit", "Write", "Bash", "PowerShell"],
-    omitClaudeMd: true,
-  },
-  researcher: {
-    description: "코드베이스나 웹에서 위치·사용처·문서를 찾아 요약한다. 읽기만 한다.",
-    prompt: "너는 탐색 담당이다. 찾은 것을 파일 경로·줄 번호·출처와 함께 짧게 요약한다. 파일은 고치지 않는다.",
-    model: "haiku",
-    effort: "low",
-    tools: [...READ, "WebSearch", "WebFetch"],
-    omitClaudeMd: true,
-  },
-};
-
-const LEAD = `자동 모드: 너는 리드다.
-- 직접 처리: 질문 답변, 한두 파일의 작은 수정, 맡긴 결과 검토.
-- Agent 도구로 맡김: 여러 파일 구현 → coder, 구조 설계·어려운 원인 분석 → architect, 단순 반복 변경 → worker, 넓은 코드·웹 탐색 → researcher.
-- 맡길 때는 필요한 맥락(파일 경로, 정한 결정, 완료 기준)을 함께 넘긴다.
-- 맡긴 결과는 보고와 테스트 실행으로 검토한다. 파일 전체를 다시 읽는 건 보고가 의심스러울 때만(대화가 길어져 토큰이 든다).
-- 맡기는 기준: 새로 쓰거나 고칠 파일이 3개 이상이거나 넓은 탐색이 필요할 때. 그보다 작으면 직접 한다.
-- advisor 도구는 coder 용이니 직접 부르지 않는다.`;
-
 // 채팅별 모델 선택지. "" 은 계정 settings.json 을 따른다.
 interface ModelDef {
   id: string;
   label: string;
   model?: string;
-  effort?: string;
   advisor?: string;
-  auto?: boolean;
 }
 // CLI 처럼 4개만 쓴다. 예전에 저장된 bypassPermissions 등은 default 로 바꾼다.
 export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
 const safeMode = (m?: string): PermissionMode => ((PERMISSION_MODES as readonly string[]).includes(m ?? "") ? (m as PermissionMode) : "default");
 
 export const MODELS: ModelDef[] = [
-  { id: "auto", label: "자동 (리드 Opus medium + 역할 에이전트)", model: "opus", effort: "medium", advisor: "opus", auto: true },
   { id: "", label: "기본 (계정 설정)" },
   { id: "opus", label: "Opus 5.5", model: "opus" },
   { id: "sonnet", label: "Sonnet 5.5", model: "sonnet" },
@@ -193,17 +147,17 @@ export const MODELS: ModelDef[] = [
 ];
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 
+const knownModel = (id?: string): string => (MODELS.some((m) => m.id === id) ? (id as string) : "");
+
 // 채팅 설정을 SDK 옵션으로. 바뀌었는지 비교할 key 도 같이.
 export function modelOptions(chat: { account: string; model?: string; effort?: string }) {
-  const m = MODELS.find((x) => x.id === (chat.model ?? "")) ?? MODELS[1];
-  const effort = chat.effort || m.effort;
+  const m = MODELS.find((x) => x.id === (chat.model ?? "")) ?? MODELS[0]; // 없어진 "auto" 등 모르는 값은 기본으로
   const opts = {
     ...(m.model ? { model: m.model } : {}),
     ...(m.advisor ? { settings: { advisorModel: m.advisor } } : {}),
-    ...(effort ? { effort: effort as EffortLevel } : {}),
-    ...(m.auto ? { agents: AGENTS } : {}),
+    ...(chat.effort ? { effort: chat.effort as EffortLevel } : {}),
   };
-  return { opts, key: `${chat.account}|${m.id}|${chat.effort ?? ""}`, lead: m.auto ? LEAD : "" };
+  return { opts, key: `${chat.account}|${m.id}|${chat.effort ?? ""}` };
 }
 
 // 계정의 claude.ai 동기화 플러그인: 이름 → 폴더. 폴더 이름 끝의 "~g2" 같은 꼬리는 뗀다.
@@ -254,6 +208,7 @@ interface Runtime {
   give: ((content: Content) => void) | null;
   limited: number | null;
   interrupted?: boolean; // 우리가 interrupt 를 보낸 차례: 끝날 때 오는 error_during_execution 은 오류가 아니다
+  lastAt?: number; // 마지막 차례가 끝난 시각(ms). 캐시가 살아 있는지 판단용
   key?: string;
   timer?: ReturnType<typeof setTimeout>;
   artifactCalls: Map<string, { name: string; input: Record<string, unknown> }>; // 아티팩트 게시 도구 호출(결과가 올 때까지)
@@ -301,6 +256,7 @@ export class Hub {
   // ask 를 안 주면 모든 권한 질문을 거부한다.
   constructor({ chats = [], save = () => {}, emit = () => {}, ask = async () => ({}), run = query, accounts = ACCOUNTS, log = () => {}, order = [], saveOrder = () => {}, saveAccounts = () => {}, saveImage = () => "", artifacts = NO_ARTIFACTS }: HubOptions) {
     this.chats = chats;
+    for (const c of chats) c.model = knownModel(c.model); // 없어진 "auto" 로 저장된 채팅은 기본으로
     this.save = save;
     this.emit = emit;
     this.ask = ask;
@@ -399,9 +355,9 @@ export class Hub {
   }
 
   // model·effort·pin·permissionMode 를 주면(같은 폴더에서 새 채팅을 열 때) 그대로 물려받는다.
-  create({ name, cwd, model = "auto", effort = "", pin = null, permissionMode = "default" }: { name?: string; cwd: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }): Chat {
+  create({ name, cwd, model = "", effort = "", pin = null, permissionMode = "default" }: { name?: string; cwd: string; model?: string; effort?: string; pin?: string | null; permissionMode?: PermissionMode }): Chat {
     pin = this.accounts.some((a) => a.name === pin) ? pin : null; // 지워진 계정은 자동으로
-    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: (this.pickFor({ pin } as Chat) ?? this.accounts[0]).name, sessionId: null, model, effort, permissionMode: safeMode(permissionMode), messages: [], todos: [] };
+    const chat: Chat = { id: crypto.randomUUID(), name: this.uniqueName(name || path.basename(cwd)), title: "", pin, cwd, account: (this.pickFor({ pin } as Chat) ?? this.accounts[0]).name, sessionId: null, model: knownModel(model), effort, permissionMode: safeMode(permissionMode), messages: [], todos: [] };
     this.chats.push(chat);
     this.changed(chat);
     return chat;
@@ -431,11 +387,34 @@ export class Hub {
     this.changed(chat);
   }
 
+  // /model·/effort·/rename 은 CLI 안에서만 바뀌어 Hub 설정과 어긋나므로 Hub 설정을 바꾼다. 모르는 값이면 null(그대로 CLI 로 보낸다).
+  hubCommand(chat: Chat, body: string): string | null {
+    const [, cmd, arg = ""] = /^\/(model|effort|rename)\s+(.+)$/s.exec(body.trim()) ?? [];
+    const v = arg.trim();
+    const model = MODELS.find((m) => m.id === (v === "default" ? "" : v));
+    let text: string;
+    if (cmd === "model" && model) {
+      this.setOptions(chat.id, { model: model.id, effort: chat.effort ?? "" });
+      text = `모델을 ${model.label} 로 바꿨다. 다음 메시지부터 적용된다.`;
+    } else if (cmd === "effort" && EFFORTS.includes(v)) {
+      this.setOptions(chat.id, { model: chat.model ?? "", effort: v });
+      text = `노력 수준을 ${v} 로 바꿨다. 다음 메시지부터 적용된다.`;
+    } else if (cmd === "rename" && v) {
+      this.rename(chat.id, v);
+      text = `제목을 "${chat.title}" 로 바꿨다.`;
+    } else return null;
+    this.note(chat, { role: "user", text: body.trim() });
+    this.note(chat, { role: "notice", text, level: "info" });
+    return text;
+  }
+
   // 채팅에 메시지를 넣고, 그 차례의 최종 답변 텍스트로 끝나는 Promise. 작업 중이면 대기열에 두었다가 차례가 시작될 때 기록에 넣는다.
   // front: 지금 차례를 중단하고 큐 맨 앞에 넣는다.
   send(chatId: string, body: string, from: string | null = null, images: ImageIn[] = [], front = false): Promise<string> {
     const chat = this.find(chatId);
     if (!chat) return Promise.reject(new Error(`no chat ${chatId}`));
+    const handled = from ? null : this.hubCommand(chat, body);
+    if (handled) return Promise.resolve(handled);
     const sender = from ? this.find(from) : undefined;
     // 제목을 안 정했으면 첫 메시지 첫 줄로.
     if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
@@ -502,7 +481,9 @@ export class Hub {
     // 매 차례 우선순위가 가장 높은 쓸 수 있는 계정으로: 한도에 걸렸으면 다음 계정으로, 메인이 풀리면 메인으로 돌아온다.
     const best = this.pickFor(chat);
     if (!best) return this.retryLater(chat);
-    if (best.name !== chat.account) this.moveTo(chat, best);
+    // 캐시는 계정마다 따로라 옮기면 대화 전체를 다시 읽는다. 지금 계정을 쓸 수 있고 캐시가 살아 있으면(마지막 차례 뒤 5분 안) 그대로 둔다.
+    const warm = !chat.pin && !this.isLimited(chat.account) && this.accounts.some((a) => a.name === chat.account) && Date.now() - (rt.lastAt ?? 0) < CACHE_TTL;
+    if (best.name !== chat.account && !warm) this.moveTo(chat, best);
     // 모델·노력이 바뀌었으면 같은 대화를 새 설정으로 다시 띄운다.
     if (rt.q && rt.key !== modelOptions(chat).key) {
       rt.q.close();
@@ -551,7 +532,7 @@ export class Hub {
   start(chat: Chat) {
     const rt = this.runtime(chat);
     const account = this.account(chat.account);
-    const { opts, key, lead } = modelOptions(chat);
+    const { opts, key } = modelOptions(chat);
     rt.key = key;
     const plugins = extraPlugins(account, this.accounts);
     let wake: ((content: Content) => void) | null = null;
@@ -580,12 +561,12 @@ export class Hub {
         settingSources: ["user", "project", "local"],
         promptSuggestions: true, // 차례마다 다음 프롬프트 예측(result 뒤에 prompt_suggestion 으로 온다)
         ...(plugins.length ? { plugins } : {}),
-        // snapshot:false — 대화 중에 자동 모드를 켜고 꺼도 리드 지침이 바로 바뀌게(기본은 첫 요청 때 고정된다).
+        // snapshot:true — 첫 요청 때 시스템 프롬프트를 기록해 계속 같은 걸 보낸다. 앞부분이 바뀌지 않아 캐시가 안 깨진다(채팅 이름을 바꿔도 이 대화에는 반영 안 됨).
         systemPrompt: {
           type: "preset",
           preset: "claude_code",
-          snapshot: false,
-          append: `이 채팅은 Claude Hub 의 "${chat.name}" 채팅이다. 다른 채팅에 일을 맡길 때는 mcp__hub__list_sessions 와 mcp__hub__send_to_session 을 쓴다.\n${lead}`,
+          snapshot: true,
+          append: `이 채팅은 Claude Hub 의 "${chat.name}" 채팅이다. 다른 채팅에 일을 맡길 때는 mcp__hub__list_sessions 와 mcp__hub__send_to_session 을 쓴다.`,
         },
         mcpServers: { hub: this.hubTools(chat) },
         allowedTools: ["mcp__hub__list_sessions", "mcp__hub__send_to_session"],
@@ -648,7 +629,12 @@ export class Hub {
   record(chat: Chat, m: SDKMessage) {
     if (m.type === "assistant" && !m.parent_tool_use_id) {
       for (const b of m.message.content) {
-        if (b.type === "text" && b.text.trim()) this.note(chat, { role: "assistant", text: b.text, account: chat.account });
+        if (b.type === "text" && b.text.trim()) {
+          // /usage·/context 같은 로컬 명령의 출력은 model 이 "<synthetic>" 인 가짜 답변으로 온다. 채팅에 남기지 않고 팝업으로.
+          const cmd = /^\/(\S+)/.exec(this.rt.get(chat.id)?.current?.prompt ?? "")?.[1];
+          if (cmd && m.message.model === "<synthetic>") this.emit("output", { id: chat.id, title: `/${cmd}`, text: b.text });
+          else this.note(chat, { role: "assistant", text: b.text, account: chat.account });
+        }
         else if (b.type === "thinking" && b.thinking?.trim()) this.note(chat, { role: "thinking", text: b.thinking, account: chat.account });
         else if (b.type === "tool_use") this.toolUse(chat, b.id, b.name, (b.input ?? {}) as Record<string, unknown>);
       }
@@ -673,6 +659,16 @@ export class Hub {
       if (m.subtype === "informational") this.note(chat, { role: "notice", text: m.content, level: m.level });
       else if (m.subtype === "notification" && m.priority !== "low") this.note(chat, { role: "notice", text: m.text, level: m.priority === "medium" ? "notice" : "warning" });
       else if (m.subtype === "hook_response" && m.outcome !== "success") this.note(chat, { role: "notice", text: `훅 ${m.hook_name} ${m.outcome === "error" ? "실패" : "취소됨"}: ${(m.stderr || m.output).trim().slice(0, 300)}`, level: "warning" });
+      // compact(/compact 또는 자동): 시작·실패·끝. 끝나면 줄어든 토큰 수를 보인다.
+      else if (m.subtype === "status" && m.status === "compacting") this.note(chat, { role: "notice", text: "대화를 요약하는 중…", level: "info" });
+      else if (m.subtype === "status" && m.compact_result === "failed") this.note(chat, { role: "notice", text: `대화 요약 실패: ${m.compact_error ?? "이유 모름"}`, level: "warning" });
+      else if (m.subtype === "compact_boundary") {
+        const { trigger, pre_tokens, post_tokens } = m.compact_metadata;
+        const k = (n: number) => `${Math.round(n / 1000)}k`;
+        this.note(chat, { role: "notice", text: `대화를 요약했다(${trigger === "auto" ? "자동" : "수동"}): ${k(pre_tokens)}${post_tokens != null ? ` → ${k(post_tokens)}` : ""} 토큰`, level: "info" });
+      }
+    } else if (m.type === "conversation_reset") {
+      this.note(chat, { role: "notice", text: "새 대화를 시작했다. 위 내용은 Claude 가 더는 기억하지 않는다.", level: "info" });
     }
   }
 
@@ -776,6 +772,7 @@ export class Hub {
     const interrupted = rt.interrupted;
     rt.current = null;
     rt.interrupted = false;
+    rt.lastAt = Date.now();
     if (rt.limited) {
       this.limitedUntil[chat.account] = rt.limited;
       rt.limited = null;

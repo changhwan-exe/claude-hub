@@ -193,6 +193,7 @@ export interface Events {
   suggest: { id: string; text: string }; // 차례가 끝난 뒤 SDK 가 예측한 다음 프롬프트(입력창에서 Tab 으로 채움)
   removed: string;
   accounts: AccountStatus[];
+  output: { id: string; title: string; text: string }; // /usage 같은 로컬 명령의 출력(채팅에 남기지 않고 팝업으로)
 }
 
 export interface HubBridge {
