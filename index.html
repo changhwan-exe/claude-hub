@@ -205,6 +205,10 @@
   .m.turn { font-size: 13px; color: var(--dim); display: flex; gap: 12px; align-items: center; margin-top: -6px; }
   .m.turn .acc { display: inline-flex; gap: 5px; align-items: center; }
   .m.turn .acc i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  #live { padding: 4px 24px; font: 13px ui-monospace, Consolas, monospace; color: var(--dim); }
+  #live > div { max-width: 860px; margin: 0 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #live > div.q { display: flex; } #live .q span { overflow: hidden; text-overflow: ellipsis; }
+  #live button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0 6px; }
   #todos { padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--panel); }
   #todos details { max-width: 860px; margin: 0 auto; }
   #todos summary { cursor: pointer; font-size: 14px; color: var(--dim); }
@@ -291,6 +295,7 @@
     <div id="todos" hidden></div>
     <div id="msgs" hidden aria-live="polite"></div>
     <button id="toBottom" type="button" hidden></button>
+    <div id="live" hidden></div>
     <form id="composer" hidden>
       <div id="attach" hidden></div>
       <div id="slash" role="listbox" aria-label="명령 목록" hidden></div>
@@ -298,7 +303,7 @@
       <input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
       <textarea id="input" rows="1" placeholder="메시지 (Enter 보내기, Shift+Enter 줄바꿈, / 로 명령, ↑ 로 마지막 글)" aria-label="메시지" aria-autocomplete="list" aria-controls="slash"></textarea>
       <button id="send">보내기</button>
-      <button id="stop" type="button" hidden>중단</button>
+      <button id="stop" type="button" hidden title="작업 중단 (Esc)">중단 (Esc)</button>
     </form>
   </main>
   <div id="toast" role="status" hidden></div>

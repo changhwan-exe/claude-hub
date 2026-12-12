@@ -137,7 +137,7 @@ async function loadUsage() {
 hub.on("chat", (c) => {
   S.chats.set(c.id, c);
   renderList();
-  if (c.id === S.cur) renderMsgs(), renderMeta(), ($("perm").value = permOf(c));
+  if (c.id === S.cur) renderMsgs(), renderMeta(), renderLive(), ($("perm").value = permOf(c));
 });
 hub.on("removed", (id) => {
   S.chats.delete(id);
@@ -291,7 +291,13 @@ const togglePop = (open: boolean) => {
 $("accMain").onclick = () => togglePop($("accPop").hidden === true);
 document.addEventListener("click", (e) => $("accounts").contains(e.target as Node) || togglePop(false));
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("accPop").hidden) (togglePop(false), $("accMain").focus());
+  if (e.key !== "Escape") return;
+  if (!$("accPop").hidden) return void (togglePop(false), $("accMain").focus());
+  // Esc 로 중단: 열린 대화상자·질문 카드, 다른 입력칸(제목·찾기·검색)이 먼저다. 슬래시 메뉴는 입력창이 stopPropagation 한다.
+  const a = document.activeElement;
+  const otherField = a instanceof HTMLElement && a !== $("input") && a.matches("input, textarea, select");
+  const asking = [...S.asks.values()].some((x) => x.chatId === S.cur);
+  if (!e.isComposing && S.cur && S.busy.has(S.cur) && !stopping.has(S.cur) && !otherField && !asking && !document.querySelector("dialog[open]")) stopCurrent();
 });
 
 $("theme").value = localStorage.getItem("theme") || "claude";
@@ -511,14 +517,52 @@ function renderMsgs() {
 }
 
 // "작업 중" 줄의 경과 시간. 줄 html 은 그대로 두고 숫자만 바꾼다(patch 가 갈아 끼우지 않게).
+const elapsed = (t0: number) => {
+  const s = Math.floor((Date.now() - t0) / 1000);
+  return s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`;
+};
 function tickElapsed() {
+  document.querySelectorAll<HTMLElement>("#live [data-since]").forEach((e) => (e.textContent = elapsed(Number(e.dataset.since))));
   const el = $("msgs").querySelector<HTMLElement>("[data-elapsed]");
   const t0 = S.cur ? busySince.get(S.cur) : undefined;
   if (!el || !t0) return;
-  const s = Math.floor((Date.now() - t0) / 1000);
-  el.textContent = s < 60 ? `${s}초` : `${Math.floor(s / 60)}분 ${s % 60}초`;
+  el.textContent = elapsed(t0);
 }
 setInterval(tickElapsed, 1000);
+
+// 입력창 위 상태줄: 지금 도는 서브에이전트·셸(결과 없는 도구 호출 + 백그라운드 작업)과 대기 중인 메시지.
+const live = new Map<string, import("./types.ts").LiveInfo>();
+hub.on("live", (l) => {
+  live.set(l.id, l);
+  if (l.id === S.cur) renderLive();
+});
+let liveHtml = "";
+function renderLive() {
+  const c = curChat();
+  const l = c && live.get(c.id);
+  const rows: string[] = [];
+  const row = (kind: string, label: string, since: number) => rows.push(`<div>● ${kind}  ${esc(label)} · <span data-since="${since}"></span></div>`);
+  if (c && S.busy.has(c.id)) {
+    // 이번 차례(마지막 사용자 메시지 뒤)에 결과가 아직 없는 호출만. 중단돼 결과가 영영 없는 옛 호출은 거른다.
+    for (const m of c.messages.slice(c.messages.findLastIndex((x) => x.role === "user") + 1)) {
+      const t = m.tool;
+      if (!t || t.result || !/^(Agent|Task|Bash|PowerShell)$/.test(t.name)) continue;
+      const i = t.input;
+      const agent = t.name === "Agent" || t.name === "Task";
+      row(agent ? "Agent" : t.name, agent ? `${i.description ?? ""}${i.subagent_type ? ` (${i.subagent_type})` : ""}` : String(i.command ?? "").split("\n")[0], m.at ?? Date.now());
+    }
+  }
+  for (const t of l?.tasks ?? []) row(t.kind === "agent" ? "Agent" : "백그라운드 셸", t.label, t.since);
+  for (const q of l?.queue ?? []) rows.push(`<div class="q"><span>대기 중 · ${q.from ? `[${esc(q.from)}] ` : ""}${esc(q.text.split("\n")[0])}${q.images?.length ? " 🖼" : ""}</span><button type="button" data-cancel="${esc(q.id)}" aria-label="대기 취소" title="대기 취소">×</button></div>`);
+  const html = rows.join("");
+  $("live").hidden = !rows.length;
+  if (html !== liveHtml) $("live").innerHTML = liveHtml = html;
+  tickElapsed();
+}
+$("live").onclick = (e) => {
+  const id = (e.target as HTMLElement).closest<HTMLElement>("[data-cancel]")?.dataset.cancel;
+  if (id && S.cur) hub.call("cancelQueued", S.cur, id);
+};
 
 // 맨 아래가 안 보일 때만 "맨 아래로". 이 채팅에 답을 기다리는 질문·승인이 있으면 그걸 알린다(아래에 붙어 있어 놓치기 쉽다).
 function renderToBottom() {
@@ -667,8 +711,11 @@ function renderComposer() {
   $("stop").hidden = !busy;
   const asked = !!S.cur && stopping.has(S.cur);
   $("stop").disabled = asked;
-  $("stop").textContent = asked ? "중단 중…" : "중단";
+  $("stop").textContent = asked ? "중단 중…" : "중단 (Esc)";
+  $("input").placeholder = busy ? "작업 중: Enter 대기열 · Ctrl+Enter 바로 보내기 · Esc 중단" : IDLE_HINT;
+  renderLive();
 }
+const IDLE_HINT = $("input").placeholder;
 
 // 화면 아래 잠깐 뜨는 알림(작업을 막는 alert 대신). 누르면 바로 닫힌다. bad 면 경고색에 더 오래.
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1126,11 +1173,12 @@ $("slash").onmousedown = (e) => {
   if (it) pickSlash(Number(it.dataset.i));
 };
 
+let sendNow = false; // Ctrl/Cmd+Enter 로 제출했는가
 $("composer").onsubmit = (e) => {
   e.preventDefault();
   const text = $("input").value.trim();
   if ((!text && !S.attach.length) || !S.cur) return;
-  hub.call("send", S.cur, text || "(이미지)", S.attach.map(({ mediaType, data }) => ({ mediaType, data })));
+  hub.call(sendNow ? "sendNow" : "send", S.cur, text || "(이미지)", S.attach.map(({ mediaType, data }) => ({ mediaType, data })));
   S.attach = [];
   renderAttach();
   closeSlash();
@@ -1146,13 +1194,20 @@ $("input").onkeydown = (e) => {
     $("perm").value = PERM_CYCLE[(i + 1) % PERM_CYCLE.length]; // 순환 밖 모드(-1)면 default 로
     return void savePerm();
   }
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.isComposing) {
+    e.preventDefault();
+    sendNow = true;
+    $("composer").requestSubmit();
+    sendNow = false;
+    return;
+  }
   if (slashItems.length && !$("slash").hidden) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       slashSel = (slashSel + (e.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length;
       return renderSlash();
     }
-    if (e.key === "Escape") return closeSlash();
+    if (e.key === "Escape") return e.stopPropagation(), closeSlash();
     // 이미 명령 이름을 다 쳤으면 Enter 는 보내기, 아니면 채우기
     if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.isComposing && $("input").value.trim() !== `/${slashItems[slashSel].name}`)) {
       e.preventDefault();
@@ -1198,14 +1253,15 @@ $("exportBtn").onclick = async () => {
   const file = await hub.call("exportChat", S.cur);
   if (file) toast(`저장했어요: ${file}`);
 };
-$("stop").onclick = () => {
+function stopCurrent() {
   if (!S.cur) return;
   const id = S.cur;
   stopping.add(id);
   renderComposer();
   hub.call("stop", id);
   setTimeout(() => stopping.delete(id) && renderComposer(), 10_000); // 10초 안에 안 멈추면 다시 누를 수 있게
-};
+}
+$("stop").onclick = stopCurrent;
 const confirmRemove = (c: Chat) => {
   if (confirm(`"${chatTitle(c)}" 채팅을 목록에서 지울까요? (대화 기록 파일은 계정 폴더에 남습니다)`)) hub.call("remove", c.id);
 };

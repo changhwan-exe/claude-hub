@@ -89,6 +89,53 @@ test("queued sends resolve 1:1 in order", async () => {
   assert.deepEqual([r1, r2], ["re:one", "re:two"]);
 });
 
+test("queued messages enter the log only when their turn starts; cancel resolves empty; sendNow goes first and interrupts", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { hub } = makeHub(async function* (_acc, p) {
+    if (p === "one") await gate;
+    yield* done(`re:${p}`);
+  });
+  const lives: { queue: { text: string }[] }[] = [];
+  hub.emit = (ev, data) => ev === "live" && lives.push(data as never);
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const users = () => c.messages.filter((m) => m.role === "user").map((m) => m.text);
+  const r1 = hub.send(c.id, "one");
+  const r2 = hub.send(c.id, "two");
+  const r3 = hub.send(c.id, "three");
+  assert.deepEqual(users(), ["one"]); // 둘·셋은 대기 중
+  assert.deepEqual(lives.at(-1)!.queue.map((q) => q.text), ["two", "three"]);
+  hub.cancelQueued(c.id, hub.rt.get(c.id)!.queue[0].id);
+  assert.equal(await r2, "");
+  let interrupted = 0;
+  hub.rt.get(c.id)!.q!.interrupt = async () => void interrupted++;
+  const r4 = hub.send(c.id, "now", null, [], true);
+  assert.equal(interrupted, 1);
+  assert.deepEqual(hub.rt.get(c.id)!.queue.map((t) => t.body), ["now", "three"]);
+  release();
+  assert.deepEqual(await Promise.all([r1, r3, r4]), ["re:one", "re:three", "re:now"]);
+  assert.deepEqual(users(), ["one", "now", "three"]);
+  assert.deepEqual(lives.at(-1)!.queue, []);
+});
+
+test("task_started/notification track background tasks; foreground ones stay hidden", () => {
+  const { hub } = makeHub(async function* (acc) { yield* done(acc); });
+  const c = hub.create({ name: "A", cwd: tmp() });
+  const lives: { tasks: { label: string }[] }[] = [];
+  hub.emit = (ev, data) => ev === "live" && lives.push(data as never);
+  hub.record(c, asMsg({ type: "system", subtype: "task_started", task_id: "t1", description: "서버", task_type: "local_bash", is_backgrounded: true }));
+  hub.record(c, asMsg({ type: "system", subtype: "task_started", task_id: "t2", description: "탐색", subagent_type: "researcher", task_type: "local_agent", is_backgrounded: false }));
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["서버"]);
+  hub.record(c, asMsg({ type: "system", subtype: "task_updated", task_id: "t2", patch: { is_backgrounded: true } }));
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["서버", "탐색 (researcher)"]);
+  hub.record(c, asMsg({ type: "system", subtype: "task_notification", task_id: "t1", status: "completed" }));
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["탐색 (researcher)"]);
+  hub.stop(c.id); // 중단해도 백그라운드 작업은 남는다
+  assert.deepEqual(lives.at(-1)!.tasks.map((t) => t.label), ["탐색 (researcher)"]);
+  hub.ended(c, "세션이 끝났다"); // 세션이 닫히면 비운다
+  assert.deepEqual(lives.at(-1)!.tasks, []);
+});
+
 test("limit on one account moves the session to the other and continues", async () => {
   const { hub, log, accounts } = makeHub(async function* (acc, p) {
     if (acc === "a1") {
