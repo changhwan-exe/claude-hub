@@ -13,7 +13,8 @@ import type { Account, AccountStatus, ArtifactInfo, SlashInfo, AskReply, AskRequ
 // SDK 와 같은 버전의 claude 실행 파일(mcp login 처럼 SDK 에 없는 명령을 돌릴 때).
 export function cliPath() {
   const pkg = createRequire(import.meta.url).resolve(`@anthropic-ai/claude-agent-sdk-${process.platform}-${process.arch}/package.json`);
-  return path.join(path.dirname(pkg), process.platform === "win32" ? "claude.exe" : "claude");
+  // 패키지 앱에서는 asar 안의 실행 파일을 못 돌리므로 asarUnpack 한 풀린 경로로 바꾼다.
+  return path.join(path.dirname(pkg), process.platform === "win32" ? "claude.exe" : "claude").replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
 }
 
 // 계정 폴더에 로그인된 계정의 ID(이메일). 로그인 전이면 null.
@@ -23,9 +24,12 @@ interface OAuthAccount {
   userRateLimitTier?: string;
   organizationRateLimitTier?: string;
 }
+// ~/.claude 는 Claude Code 기본 폴더라 CLAUDE_CONFIG_DIR 없이 쓰고, 그때 계정 정보는 ~/.claude.json 에 있다.
+const isDefaultDir = (dir: string) => path.resolve(dir) === path.join(os.homedir(), ".claude");
 const oauthOf = (dir: string): OAuthAccount | null => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).oauthAccount ?? null;
+    const file = isDefaultDir(dir) ? path.join(os.homedir(), ".claude.json") : path.join(dir, ".claude.json");
+    return JSON.parse(fs.readFileSync(file, "utf8")).oauthAccount ?? null;
   } catch {
     return null;
   }
@@ -46,13 +50,22 @@ export function accountPlan(dir: string): string | null {
 const label = (a: Account): string => a.id ?? a.name;
 export const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-const envFor = (account: Account) => ({ ...process.env, CLAUDE_CONFIG_DIR: account.dir, CLAUDE_HUB: "1" });
+const envFor = (account: Account) => {
+  const env: Record<string, string | undefined> = { ...process.env, CLAUDE_CONFIG_DIR: account.dir, CLAUDE_HUB: "1" };
+  if (isDefaultDir(account.dir)) delete env.CLAUDE_CONFIG_DIR;
+  return env;
+};
 
-// shortcut: 기본 ~/.claude 는 claude2 와 같은 계정이라 뺐다. 계정이 늘면 여기에 한 줄 추가.
-export const ACCOUNTS: Account[] = [
-  { name: "claude2", dir: path.join(os.homedir(), ".claude-2") },
-  { name: "claude3", dir: path.join(os.homedir(), ".claude-3") },
-];
+// 홈 폴더의 .claude, .claude-<숫자> 중 있는 것이 계정이다(.claude-2 → claude2). .claude-bridge 같은 다른 도구 폴더는 뺀다. 하나도 없으면 ~/.claude 하나(앱에서 로그인).
+export function discoverAccounts(home: string): Account[] {
+  const found = fs
+    .readdirSync(home, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && /^\.claude(-\d+)?$/.test(e.name))
+    .map((e) => ({ name: e.name.replace(/[.-]/g, ""), dir: path.join(home, e.name) }))
+    .sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
+  return found.length ? found : [{ name: "claude", dir: path.join(home, ".claude") }];
+}
+export const ACCOUNTS: Account[] = discoverAccounts(os.homedir());
 
 const FIVE_HOURS = 5 * 3600_000;
 const ARTIFACT_PUBLISH = /claude-artifacts__(publish_version|publish_files|edit_version)$/;
@@ -483,6 +496,7 @@ export class Hub {
       prompt: input(),
       options: {
         ...opts,
+        pathToClaudeCodeExecutable: cliPath(),
         cwd: chat.cwd,
         permissionMode: safeMode(chat.permissionMode),
         env: envFor(account),
@@ -741,7 +755,7 @@ export class Hub {
       prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
         await new Promise(() => {});
       })(),
-      options: { cwd: os.homedir(), env: envFor(account), settingSources: ["user", "project", "local"] },
+      options: { cwd: os.homedir(), pathToClaudeCodeExecutable: cliPath(), env: envFor(account), settingSources: ["user", "project", "local"] },
     });
     try {
       return await fn(q);

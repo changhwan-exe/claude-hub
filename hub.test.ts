@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { Hub, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.ts";
+import { Hub, discoverAccounts, accountId, accountPlan, encodeCwd, limitResetAt, makesCycle, copySession, modelOptions, syncedPlugins, extraPlugins, AGENTS } from "./hub.ts";
 import type { AskReply, Chat } from "./types.ts";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "hub-"));
@@ -459,4 +459,12 @@ test("edit: changes a found chat and saves, ignores an unknown id", () => {
   assert.equal(hub.edit(c.id, (x) => (x.title = "t")), c);
   assert.equal(c.title, "t");
   assert.equal(hub.edit("없음", () => assert.fail("must not run")), undefined);
+});
+
+test("discoverAccounts finds .claude folders and names them without dots and dashes", () => {
+  const home = tmp();
+  assert.deepEqual(discoverAccounts(home), [{ name: "claude", dir: path.join(home, ".claude") }]);
+  for (const d of [".claude-3", ".claude-2", ".claude", ".config", ".claude-bridge", ".claude-worktrees"]) fs.mkdirSync(path.join(home, d));
+  fs.writeFileSync(path.join(home, ".claude-4"), "file");
+  assert.deepEqual(discoverAccounts(home).map((a) => a.name), ["claude", "claude2", "claude3"]);
 });

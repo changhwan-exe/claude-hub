@@ -6,6 +6,9 @@ import { Hub, MODELS, EFFORTS, ACCOUNTS, errMsg } from "./hub.ts";
 import { ArtifactFiles, ImageFiles, mimeOf } from "./store.ts";
 import type { Api, Ask, AskReply, AskRequest, Chat, Events } from "./types.ts";
 
+// productName 이 생겨도 기존 데이터 폴더를 유지한다(--user-data-dir 로 따로 시험할 때는 건드리지 않는다).
+if (!app.commandLine.hasSwitch("user-data-dir")) app.setPath("userData", path.join(app.getPath("appData"), "claude-hub"));
+
 // 아티팩트 미리보기용 주소: hub-artifact://a/<slug>/<경로>. 호스트는 대소문자가 바뀔 수 있어 고정값 a 를 쓰고 slug 는 경로에 둔다.
 protocol.registerSchemesAsPrivileged([{ scheme: "hub-artifact", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
@@ -83,7 +86,7 @@ app.whenReady().then(() => {
     if (!file) return new Response("not found", { status: 404 });
     return new Response(new Uint8Array(fs.readFileSync(file)), { headers: { "Content-Type": mimeOf(file), "Content-Security-Policy": ARTIFACT_CSP, "Access-Control-Allow-Origin": "*" } });
   });
-  const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS, ...added.map((a) => ({ ...a, added: true }))] });
+  const hub = new Hub({ chats, save, emit, ask, log, order, saveOrder, saveAccounts, saveImage: images.save, artifacts, accounts: [...ACCOUNTS.filter((x) => !added.some((a) => path.resolve(a.dir) === path.resolve(x.dir))), ...added.map((a) => ({ ...a, added: true }))] }); // 앱에서 추가한 폴더와 겹치면 추가한 쪽 이름을 쓴다(채팅이 그 이름을 가리킨다)
 
   handle("state", () => ({
     chats: hub.chats,
@@ -129,7 +132,7 @@ app.whenReady().then(() => {
     height: 860,
     title: "Claude Hub",
     backgroundColor: "#1b1b1a",
-    webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs") },
+    webPreferences: { preload: path.join(app.getAppPath(), "preload.cjs") },
   });
   win.removeMenu();
   lockNav(win); // 답변 속 링크는 기본 브라우저로
