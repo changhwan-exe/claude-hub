@@ -93,6 +93,7 @@ export interface AskReply {
   allow?: boolean;
   always?: boolean;
   answers?: Record<string, string>;
+  mode?: PermissionMode; // ExitPlanMode 용: 구현을 시작할 권한 모드
 }
 
 export interface UsageWindow {

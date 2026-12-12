@@ -91,12 +91,15 @@ const S: {
   usage: Map<string, Usage>;
   usageLoading: boolean;
   picks: Record<string, Record<string, Picked>>;
+  qstep: Record<string, number>; // 질문 id → 지금 보이는 질문 번호
   collapsed: Set<string>;
   attach: Attach[];
   cmds: Map<string, SlashInfo[]>; // 채팅 id → "/" 명령 목록
   mcp?: McpState;
-} = { chats: new Map(), busy: new Set(), asks: new Map(), accounts: [], cur: null, unread: new Set(), usage: new Map(), usageLoading: false, picks: {}, collapsed: new Set<string>(JSON.parse(localStorage.getItem("collapsed") || "[]")), attach: [], cmds: new Map() };
+} = { chats: new Map(), busy: new Set(), asks: new Map(), accounts: [], cur: null, unread: new Set(), usage: new Map(), usageLoading: false, picks: {}, qstep: {}, collapsed: new Set<string>(JSON.parse(localStorage.getItem("collapsed") || "[]")), attach: [], cmds: new Map() };
 
+const optionsHtml = (rows: [value: string, label: string][]) => rows.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+const chatTitle = (c: Chat) => c.title || c.name;
 const curChat = (): Chat | undefined => (S.cur ? S.chats.get(S.cur) : undefined);
 const questionsOf = (a: Ask) => a.input.questions as Question[];
 
@@ -106,9 +109,9 @@ async function init() {
   st.busy.forEach((id) => S.busy.add(id));
   st.asks.forEach((a) => S.asks.set(a.id, a));
   S.accounts = st.accounts;
-  $("model").innerHTML = st.models.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join("");
-  $("perm").innerHTML = PERMS.map(([m, l]) => `<option value="${m}">${l}</option>`).join("");
-  $("effort").innerHTML = st.efforts.map((e) => `<option value="${e}">노력: ${e || "기본"}</option>`).join("");
+  $("model").innerHTML = optionsHtml(st.models.map((m) => [m.id, m.label]));
+  $("perm").innerHTML = optionsHtml(PERMS);
+  $("effort").innerHTML = optionsHtml(st.efforts.map((e) => [e, `노력: ${e || "기본"}`]));
   renderList();
   renderAccounts();
   loadUsage();
@@ -130,7 +133,7 @@ async function loadUsage() {
 hub.on("chat", (c) => {
   S.chats.set(c.id, c);
   renderList();
-  if (c.id === S.cur) renderMsgs(), renderMeta(), ($("perm").value = c.permissionMode ?? "default");
+  if (c.id === S.cur) renderMsgs(), renderMeta(), ($("perm").value = permOf(c));
 });
 hub.on("removed", (id) => {
   S.chats.delete(id);
@@ -169,7 +172,7 @@ function lastLine(c: Chat) {
 function chatRow(c: Chat) {
   const unread = S.unread.has(c.id);
   return `<div class="chat ${c.id === S.cur ? "on" : ""} ${unread ? "unread" : ""}" data-id="${c.id}" tabindex="0" role="button"${unread ? ' aria-label="안 읽은 답변 있음"' : ""}>
-    <span class="name" title="${esc(c.title || c.name)}">${isWaiting(c) ? "⚠ " : ""}${unread ? '<span class="new" aria-hidden="true">●</span> ' : ""}${esc(c.title || c.name)}</span>${S.busy.has(c.id) ? '<span class="dot" title="작업 중"></span>' : "<span></span>"}
+    <span class="name" title="${esc(chatTitle(c))}">${isWaiting(c) ? "⚠ " : ""}${unread ? '<span class="new" aria-hidden="true">●</span> ' : ""}${esc(chatTitle(c))}</span>${S.busy.has(c.id) ? '<span class="dot" title="작업 중"></span>' : "<span></span>"}
     <span class="sub">${esc(lastLine(c))}</span></div>`;
 }
 
@@ -257,8 +260,10 @@ function renderAccounts() {
 // ---- 채팅 한 줄(메시지)을 html 한 덩어리로. 덩어리마다 요소 하나라서 바뀐 것만 갈아 끼울 수 있다 ----
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
+const imgsHtml = (ids: string[] | undefined, alt: string) => (ids?.length ? `<div class="imgs">${ids.map((id) => `<img data-img="${esc(id)}" alt="${alt}" tabindex="0">`).join("")}</div>` : "");
+
 function msgHtml(m: Message): string {
-  const imgs = m.images?.length ? `<div class="imgs">${m.images.map((id) => `<img data-img="${esc(id)}" alt="첨부 이미지" tabindex="0">`).join("")}</div>` : "";
+  const imgs = imgsHtml(m.images, "첨부 이미지");
   switch (m.role) {
     case "user":
       return `<div class="m user">${m.from ? `<span class="from">${esc(m.from)} 채팅이 보냄</span>` : ""}${imgs}<div class="b">${esc(m.text)}</div></div>`;
@@ -332,7 +337,7 @@ function toolHtml(m: Message): string {
   const { arg, body } = toolParts(t);
   // 고친 파일(Edit/Write)은 성공 메시지가 잡음이라 접어 두고, 실패는 항상 보인다.
   const quiet = !r?.isError && ["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(t.name);
-  const resImgs = r?.images?.length ? `<div class="imgs">${r.images.map((id) => `<img data-img="${esc(id)}" alt="도구가 만든 이미지" tabindex="0">`).join("")}</div>` : "";
+  const resImgs = imgsHtml(r?.images, "도구가 만든 이미지");
   const res = r && !quiet && (r.text || resImgs) ? `${r.text ? `<pre class="${r.isError ? "bad" : ""}">${esc(r.text)}</pre>` : ""}${resImgs}` : "";
   const icon = { run: ["…", "실행 중"], ok: ["✓", "성공"], err: ["✕", "실패"] }[state];
   return `<details class="m card ${state}" ${r?.isError ? "open" : ""}><summary><span class="st" role="img" aria-label="${icon[1]}">${icon[0]}</span><span class="tn">${esc(toolLabel(t.name))}</span><span class="arg" title="${esc(arg)}">${esc(arg)}</span></summary><div class="body">${body}${res}</div></details>`;
@@ -397,7 +402,7 @@ function renderMsgs() {
   if (!c) return;
   const box = $("msgs");
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  const asks = [...S.asks.values()].filter((a) => a.chatId === S.cur).map((a) => (a.toolName === "AskUserQuestion" ? questionHtml(a) : toolAskHtml(a)));
+  const asks = [...S.asks.values()].filter((a) => a.chatId === S.cur).map((a) => (a.toolName === "AskUserQuestion" ? questionHtml(a) : a.toolName === "ExitPlanMode" ? planAskHtml(a) : toolAskHtml(a)));
   patch(box, [...c.messages.map(msgHtml), ...asks]);
   loadImages(box);
   if (atBottom) box.scrollTop = box.scrollHeight;
@@ -451,6 +456,13 @@ $("lightbox").onclick = () => $("lightbox").close();
 $("zoomClose").onclick = () => $("zoom").close();
 $("zoom").onclose = () => ($("zoomFrame").src = "about:blank"); // 닫으면 안의 스크립트도 멈춘다
 
+// 질문 하나에 답이 있는지 / 지금 보이는 질문 번호.
+function qOk(a: Ask, qi: number) {
+  const p = S.picks[a.id]?.[qi];
+  return !!(p?.sel.length || (p?.otherOn && p.other.trim()));
+}
+const qStep = (a: Ask) => S.qstep[a.id] ?? 0;
+
 // 질문마다 고른 것(S.picks) → {질문: 답}. 하나라도 비었으면 null.
 function qAnswers(a: Ask) {
   const out: Record<string, string> = {};
@@ -476,14 +488,25 @@ function questionHtml(a: Ask) {
             <span><b>${esc(o.label)}</b>${o.description ? `<small>${esc(o.description)}</small>` : ""}</span></label>`,
         )
         .join("");
-      return `<fieldset data-qid="${a.id}" data-qi="${qi}"><legend><span class="chip">${esc(q.header)}</span> ${esc(q.question)}</legend>${opts}
+      return `<fieldset data-qid="${a.id}" data-qi="${qi}" ${qi === qStep(a) ? "" : "hidden"}><legend><span class="chip">${esc(q.header)}</span> ${esc(q.question)}</legend>${opts}
         <label class="opt other"><input type="${type}" name="${name}" data-otheron ${p?.otherOn ? "checked" : ""}>
           <b>기타</b><input type="text" data-other aria-label="직접 입력" placeholder="직접 입력" value="${esc(p?.other ?? "")}"></label></fieldset>`;
     })
     .join("");
-  const ready = !!qAnswers(a);
-  return `<div class="ask q" role="group" aria-label="질문">${qs}
-    <div class="row"><button data-qsubmit="${a.id}" ${ready ? "" : "disabled"}>답변 보내기</button><button data-qskip="${a.id}">건너뛰기</button><span class="hint" data-qhint ${ready ? "hidden" : ""}>모든 질문에 답하면 보낼 수 있어요</span></div></div>`;
+  const n = questionsOf(a).length;
+  const step = qStep(a);
+  const last = step === n - 1;
+  const ready = last ? !!qAnswers(a) : qOk(a, step);
+  return `<div class="ask q" role="group" aria-label="질문">${n > 1 ? `<div class="hint">질문 ${step + 1} / ${n}</div>` : ""}${qs}
+    <div class="row">${step > 0 ? `<button data-qgo="${a.id}" data-dir="-1">이전</button>` : ""}${last ? `<button data-qsubmit="${a.id}" ${ready ? "" : "disabled"}>답변 보내기</button>` : `<button data-qgo="${a.id}" data-dir="1" ${ready ? "" : "disabled"}>다음</button>`}<button data-qskip="${a.id}">건너뛰기</button><span class="hint" data-qhint ${ready ? "hidden" : ""}>${last ? "모든 질문에 답하면 보낼 수 있어요" : "답을 고르면 다음으로 갈 수 있어요"}</span></div></div>`;
+}
+
+// 플랜 모드 끝: 계획을 보여 주고 어떤 모드로 구현할지 골라 승인한다.
+function planAskHtml(a: Ask) {
+  const b = (mode: string, label: string, cls = "") => `<button ${cls ? `class="${cls}" ` : ""}data-ask="${a.id}" data-allow="1" data-mode="${mode}">${label}</button>`;
+  return `<div class="ask perm" role="group" aria-label="계획 승인"><div class="ph"><span class="chip">계획</span>이 계획으로 구현할까요?</div>
+        <div class="m assistant">${marked.parse(String(a.input.plan ?? ""))}</div>
+        <div class="row">${b("auto", "자동 모드로 구현", "primary")}${b("acceptEdits", "편집 자동 허용으로 구현")}${b("default", "매번 물으며 구현")}<button data-ask="${a.id}">계속 계획하기</button></div></div>`;
 }
 
 function toolAskHtml(a: Ask) {
@@ -502,7 +525,7 @@ function renderMeta() {
   renderTodos();
   $("meta").textContent = c.cwd;
   $("meta").title = c.cwd;
-  if (document.activeElement !== $("title")) $("title").value = c.title || c.name;
+  if (document.activeElement !== $("title")) $("title").value = chatTitle(c);
   // 계정: "자동"(우선순위대로, 한도에 걸리면 다음 계정)이거나 한 계정으로 고정. 고정한 계정이 한도에 걸리면 자동으로 옮겨 간다.
   const now = S.accounts.find((a) => a.name === c.account);
   $("acct").innerHTML =
@@ -536,10 +559,10 @@ function select(id: string | null) {
   $("todos").hidden = true; // 이 채팅에 할 일이 있으면 renderMeta 가 다시 보인다
   renderList();
   if (!c) return;
-  $("title").value = c.title || c.name;
+  $("title").value = chatTitle(c);
   $("model").value = c.model ?? "";
   $("effort").value = c.effort ?? "";
-  $("perm").value = c.permissionMode ?? "default";
+  $("perm").value = permOf(c);
   renderMeta();
   renderMsgs();
   renderComposer();
@@ -567,7 +590,7 @@ $("newHere").onclick = () => {
 $("title").onchange = () => S.cur && hub.call("rename", S.cur, $("title").value);
 $("title").onkeydown = (e) => {
   const c = curChat();
-  if (e.key === "Escape" && c) $("title").value = c.title || c.name; // 되돌리고 나가기
+  if (e.key === "Escape" && c) $("title").value = chatTitle(c); // 되돌리고 나가기
   if (e.key === "Enter" || e.key === "Escape") $("title").blur();
 };
 $("acct").onchange = () => S.cur && hub.call("setAccount", S.cur, $("acct").value);
@@ -590,6 +613,7 @@ $("list").onkeydown = (e) => {
   if (e.key === "Enter" && t.classList.contains("chat") && t.dataset.id) select(t.dataset.id);
 };
 
+const loginAccount = (name: string) => hub.call("loginAccount", name).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
 $("refreshUse").onclick = loadUsage;
 $("accList").onclick = (e) => {
   const t = e.target as HTMLButtonElement;
@@ -597,7 +621,7 @@ $("accList").onclick = (e) => {
   if (login) {
     t.disabled = true;
     t.textContent = "브라우저에서 승인하세요…";
-    hub.call("loginAccount", login).then((r) => r.ok || alert(`로그인 실패\n${r.output}`));
+    loginAccount(login);
   }
   if (main) hub.call("setOrder", [main, ...S.accounts.map((a) => a.name).filter((n) => n !== main)]);
 };
@@ -618,7 +642,7 @@ $("addForm").onsubmit = async (e) => {
   }
   $("addDlg").close();
   // 추가한 계정은 바로 로그인까지 이어 준다. 목록에 나타난 뒤 그 계정의 로그인 버튼을 누른 것과 같다.
-  hub.call("loginAccount", $("addName").value.trim()).then((l) => l.ok || alert(`로그인 실패\n${l.output}`));
+  loginAccount($("addName").value.trim());
 };
 $("addCancel").onclick = () => $("addDlg").close();
 
@@ -700,12 +724,14 @@ $("mcpTable").onclick = (e) => {
   if (server) connect(server);
 };
 
-const PERMS: [PermissionMode, string][] = [["default", "권한: 기본(매번 묻기)"], ["acceptEdits", "권한: 편집 자동 허용"], ["plan", "권한: 플랜 모드"], ["auto", "권한: 자동"], ["bypassPermissions", "권한: 모두 허용(위험)"], ["dontAsk", "권한: 묻지 않음(미허용은 거부)"]];
+const PERMS: [PermissionMode, string][] = [["default", "권한: 기본(매번 묻기)"], ["acceptEdits", "권한: 편집 자동 허용"], ["plan", "권한: 플랜 모드"], ["auto", "권한: 자동"]];
 const PERM_CYCLE = ["default", "acceptEdits", "plan", "auto"];
+const permOf = (c: Chat) => (PERM_CYCLE.includes(c.permissionMode ?? "") ? c.permissionMode! : "default"); // 목록에 없는 옛 값은 기본으로 보인다
 const saveOptions = () => S.cur && hub.call("setOptions", S.cur, { model: $("model").value, effort: $("effort").value });
 $("model").onchange = saveOptions;
 $("effort").onchange = saveOptions;
-$("perm").onchange = () => S.cur && hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode);
+const savePerm = () => S.cur && hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode);
+$("perm").onchange = savePerm;
 
 // 선택형 질문 카드: 고른 것을 S.picks 에 담고, 모든 질문에 답이 있어야 보내기가 켜진다.
 const qpick = (e: Event) => {
@@ -722,9 +748,10 @@ const qpick = (e: Event) => {
     other: other.value,
   };
   const ask = S.asks.get(id);
-  const ready = !!ask && !!qAnswers(ask);
+  const last = !!ask && qStep(ask) === questionsOf(ask).length - 1;
+  const ready = !!ask && (last ? !!qAnswers(ask) : qOk(ask, qStep(ask)));
   const card = fs.closest(".ask")!;
-  card.querySelector<HTMLButtonElement>("[data-qsubmit]")!.disabled = !ready;
+  card.querySelector<HTMLButtonElement>("[data-qsubmit], [data-qgo][data-dir='1']")!.disabled = !ready;
   card.querySelector<HTMLElement>("[data-qhint]")!.hidden = ready;
 };
 $("msgs").onchange = qpick;
@@ -733,23 +760,31 @@ $("msgs").oninput = qpick;
 $("msgs").onclick = (e) => {
   const t = e.target as HTMLElement;
   if (richClick(t)) return;
-  const { qsubmit, qskip } = t.dataset;
+  const { qsubmit, qskip, qgo } = t.dataset;
+  const go = qgo && S.asks.get(qgo);
+  if (go) {
+    S.qstep[qgo] = qStep(go) + Number(t.dataset.dir);
+    renderMsgs();
+    return;
+  }
   if (qsubmit || qskip) {
     const id = (qsubmit || qskip)!;
     const ask = S.asks.get(id);
     const answers = qsubmit && ask ? qAnswers(ask) : null;
     if (qsubmit && !answers) return;
     hub.call("answer", id, answers ? { answers } : {}); // {} → 건너뜀(거부)
-    S.asks.delete(id);
     delete S.picks[id];
-    renderMsgs();
-    renderList();
-    return;
+    delete S.qstep[id];
+    return dropAsk(id);
   }
   const b = t.closest<HTMLElement>("[data-ask]");
   if (!b?.dataset.ask) return;
-  hub.call("answer", b.dataset.ask, { allow: !!b.dataset.allow, always: !!b.dataset.always });
-  S.asks.delete(b.dataset.ask);
+  hub.call("answer", b.dataset.ask, { allow: !!b.dataset.allow, always: !!b.dataset.always, mode: b.dataset.mode as PermissionMode | undefined });
+  dropAsk(b.dataset.ask);
+};
+// 답한 질문은 목록에서 빼고 다시 그린다.
+const dropAsk = (id: string) => {
+  S.asks.delete(id);
   renderMsgs();
   renderList();
 };
@@ -861,12 +896,12 @@ $("composer").onsubmit = (e) => {
   $("input").style.height = "";
 };
 $("input").onkeydown = (e) => {
-  // Shift+Tab: 권한 모드 순환(위험한 bypassPermissions·dontAsk 는 메뉴로만)
+  // Shift+Tab: 권한 모드 순환(CLI 처럼 4개)
   if (e.key === "Tab" && e.shiftKey && S.cur) {
     e.preventDefault();
     const i = PERM_CYCLE.indexOf($("perm").value);
     $("perm").value = PERM_CYCLE[(i + 1) % PERM_CYCLE.length]; // 순환 밖 모드(-1)면 default 로
-    return void hub.call("setPermissionMode", S.cur, $("perm").value as PermissionMode);
+    return void savePerm();
   }
   if (slashItems.length && !$("slash").hidden) {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
