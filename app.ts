@@ -318,7 +318,8 @@ const togglePop = (open: boolean) => {
   $("accMain").setAttribute("aria-expanded", String(open));
 };
 $("accMain").onclick = () => togglePop($("accPop").hidden === true);
-document.addEventListener("click", (e) => $("accounts").contains(e.target as Node) || togglePop(false));
+// e.target 이 아니라 클릭 시점의 경로로 판단한다: 열면서 계정 단추를 다시 그리면 눌린 글자 요소가 DOM 에서 떨어져 나가 "밖을 눌렀다"로 읽혀 바로 닫혔다.
+document.addEventListener("click", (e) => e.composedPath().includes($("accounts")) || togglePop(false));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("accPop").hidden) return void (togglePop(false), $("accMain").focus());
