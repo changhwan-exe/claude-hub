@@ -130,7 +130,9 @@ async function loadUsage() {
   S.usageLoading = true;
   renderAccounts();
   try {
-    S.usage = new Map((await hub.call("usage")).map((u): [string, Usage] => [u.name, u]));
+    // 스켈레톤을 깔아 둔 채 모든 계정이 끝나길 기다렸다가 한 번에 그린다(하나씩 채우면 화면이 계속 바뀐다). 이전 값이 있으면 그동안 그대로 둔다.
+    const all = await Promise.all(S.accounts.map(async (a) => (await hub.call("usage", a.name))[0]));
+    for (const u of all) if (u) S.usage.set(u.name, u);
   } finally {
     S.usageLoading = false;
     renderAccounts();
@@ -266,17 +268,28 @@ function left(ms: number) {
   return `${d ? `${d}일 ${h}시간` : h ? `${h}시간 ${m}분` : `${m}분 ${s % 60}초`} 남음`;
 }
 
+// 창이 시작된 뒤 지난 시간: 5시간짜리는 "5시간 중 41분", 하루보다 긴 창은 "7일 중 6일째".
+function windowAge(ms: number, span = 0) {
+  const total = span ? (span >= 86400000 ? `${Math.round(span / 86400000)}일` : `${Math.round(span / 3600000)}시간`) + " 중 " : "";
+  if (span >= 86400000 || (!span && ms >= 86400000)) return `${total}${Math.floor(ms / 86400000) + 1}일째`;
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000);
+  return `${total}${h ? `${h}시간 ` : ""}${m}분`;
+}
+
 // 계정 카드 안의 사용량: 한도 창(5시간·7일…)마다 사용 %, 막대, 초기화 시각. 창이 둘이면 위아래로 쌓는다.
 function usageHtml(name: string) {
   const u = S.usage.get(name);
-  if (!u) return `<p class="uhint">${S.usageLoading ? "사용량 확인 중…" : ""}</p>`;
+  // 아직 값이 없으면 같은 모양의 뼈대(스켈레톤)를 깔아 두고, 값이 오면 그 자리에 채운다. 레이아웃이 안 튄다.
+  if (!u) return `<div class="uws" aria-busy="true" aria-label="사용량 불러오는 중">${'<div class="uw sk"><div class="uh"><span></span><b></b></div><span class="bar"></span><div class="pace"></div></div>'.repeat(2)}</div>`;
   if ("error" in u) return `<p class="uhint" title="${esc(u.error)}">사용량을 가져오지 못했어요</p>`;
   if (!u.windows.length) return `<p class="uhint">플랜 한도 정보가 없어요 (API 키 계정 등)</p>`;
   return `<div class="uws">${u.windows
     .map((w) => {
       const pct = Math.round(w.pct);
+      const tick = w.resetsAt ? Math.min(Math.max((Date.now() - (w.resetsAt - w.spanMs)) / w.spanMs, 0), 1) : null; // 지금이 창의 몇 % 지점인가
+      const pace = tick === null ? "" : `<i class="tick" style="left:${tick * 100}%" title="${esc(windowAge(tick * w.spanMs))}"></i>`;
       return `<div class="uw"><div class="uh"><span>${esc(w.label)}${w.resetsAt ? `<span class="rs">${when(w.resetsAt)} 초기화 · <span data-reset="${w.resetsAt}">${left(w.resetsAt)}</span></span>` : ""}</span><b class="${pct >= 80 ? "hot" : ""}">${pct}%</b></div>
-        <span class="bar" role="meter" aria-label="${esc(w.label)} 사용량" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i class="${pct >= 80 ? "hot" : ""}" style="width:${Math.min(pct, 100)}%"></i></span></div>`;
+        <span class="bar" role="meter" aria-label="${esc(w.label)} 사용량" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i class="fill ${pct >= 80 ? "hot" : ""}" style="width:${Math.min(pct, 100)}%"></i>${pace}</span>${tick === null ? "" : `<div class="pace">현재: ${esc(windowAge(tick * w.spanMs, w.spanMs))}</div>`}</div>`;
     })
     .join("")}</div>`;
 }
@@ -305,7 +318,8 @@ const togglePop = (open: boolean) => {
   $("accMain").setAttribute("aria-expanded", String(open));
 };
 $("accMain").onclick = () => togglePop($("accPop").hidden === true);
-document.addEventListener("click", (e) => $("accounts").contains(e.target as Node) || togglePop(false));
+// e.target 이 아니라 클릭 시점의 경로로 판단한다: 열면서 계정 단추를 다시 그리면 눌린 글자 요소가 DOM 에서 떨어져 나가 "밖을 눌렀다"로 읽혀 바로 닫혔다.
+document.addEventListener("click", (e) => e.composedPath().includes($("accounts")) || togglePop(false));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("accPop").hidden) return void (togglePop(false), $("accMain").focus());

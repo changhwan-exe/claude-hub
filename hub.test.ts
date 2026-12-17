@@ -494,7 +494,7 @@ test("usage maps plan windows per account and reports a failing account as {erro
   }));
   const hub = new Hub({ run, accounts: [{ name: "a1", dir: tmp() }, { name: "a2", dir: path.join(tmp(), "bad") }] });
   assert.deepEqual(await hub.usage(), [
-    { name: "a1", plan: "pro", windows: [{ label: "5시간", pct: 13, resetsAt: Date.parse("2026-01-01T00:00:00Z") }] },
+    { name: "a1", plan: "pro", windows: [{ label: "5시간", pct: 13, resetsAt: Date.parse("2026-01-01T00:00:00Z"), spanMs: 5 * 3600_000 }] },
     { name: "a2", error: "boom" },
   ]);
 });
