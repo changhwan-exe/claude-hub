@@ -133,7 +133,7 @@ app.whenReady().then(() => {
     }
   });
   handle("loginAccount", (name) => hub.loginAccount(name));
-  handle("usage", () => hub.usage());
+  handle("usage", (name) => hub.usage(name));
   handle("mcpStatus", (account) => hub.mcpStatus(account));
   handle("mcpLogin", (account, server) => hub.mcpLogin(account, server));
   handle("setAccount", (id, name) => hub.setAccount(id, name));

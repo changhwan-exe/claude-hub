@@ -926,7 +926,8 @@ export class Hub {
 
   // 계정별 플랜 사용량: 5시간·7일(·모델별) 창의 사용 %와 풀리는 시각. 못 가져오면 그 계정은 {error}.
   // shortcut: SDK 의 실험 API(usage_EXPERIMENTAL...). 모양이 바뀌면 여기만 고친다.
-  async usage(): Promise<Usage[]> {
+  // name 을 주면 그 계정 하나만(화면이 계정마다 따로 불러, 느린 계정 하나가 나머지를 붙잡지 않게).
+  async usage(name?: string): Promise<Usage[]> {
     const one = async (a: Account): Promise<Usage> => {
       try {
         const u = await this.probe(a.name, (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
@@ -941,13 +942,13 @@ export class Hub {
           ...(r.model_scoped ?? []).map((m): [string, typeof m] => [`7일 ${m.display_name}`, m]),
         ];
         const windows: UsageWindow[] = [];
-        for (const [label, w] of rows) if (w && w.utilization != null) windows.push({ label, pct: w.utilization, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null });
+        for (const [label, w] of rows) if (w && w.utilization != null) windows.push({ label, pct: w.utilization, resetsAt: w.resets_at ? Date.parse(w.resets_at) : null, spanMs: (label === "5시간" ? 5 : 7 * 24) * 3600_000 });
         return { name: a.name, plan, windows };
       } catch (e) {
         return { name: a.name, error: errMsg(e) };
       }
     };
-    return Promise.all(this.shown().map(one));
+    return Promise.all(this.shown().filter((a) => !name || a.name === name).map(one));
   }
 
   // claude 명령을 그 계정 폴더로 실행한다(브라우저 OAuth 가 뜬다). 결과는 Claude Code 가 계정 폴더에 저장한다.

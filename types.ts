@@ -122,6 +122,7 @@ export interface UsageWindow {
   label: string;
   pct: number;
   resetsAt: number | null;
+  spanMs: number; // 창 길이(5시간·7일). 초기화 시각에서 거꾸로 세어 지금이 창의 어디쯤인지 눈금을 찍는다
 }
 export type Usage = { name: string; plan?: string; windows: UsageWindow[] } | { name: string; error: string };
 
@@ -163,7 +164,7 @@ export interface Api {
   setOrder: (names: string[]) => void;
   addAccount: (name: string, dir: string) => { error?: string };
   loginAccount: (name: string) => CliResult;
-  usage: () => Usage[];
+  usage: (name?: string) => Usage[];
   mcpStatus: (account: string) => McpServerStatus[];
   mcpLogin: (account: string, server: string) => CliResult;
   setAccount: (chatId: string, name: string) => void;

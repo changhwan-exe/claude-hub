@@ -104,10 +104,21 @@
   .uw .uh { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--dim); }
   .uw .uh b { font-size: 18px; font-weight: 700; color: var(--text); }
   .uw .uh b.hot { color: var(--warn); }
-  .uw .bar { display: block; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0; }
-  .uw .bar i { display: block; height: 100%; background: var(--ok); }
+  .uw .bar { display: block; position: relative; height: 8px; border-radius: 4px; background: var(--line); margin: 4px 0; }
+  .uw .bar i.fill { display: block; height: 100%; border-radius: 4px; background: var(--ok); }
   .uw .bar i.hot { background: var(--warn); }
+  /* 흰 눈금: 지금이 창(5시간·7일)의 어디쯤인지. 막대가 눈금보다 길면 시간에 비해 빨리 쓰는 중. */
+  .uw .bar i.tick { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--text); }
+  .uw .pace { font-size: 12px; color: var(--dim); }
   .uw .rs { margin-left: 10px; font-size: 13px; color: var(--dim); }
+  /* 스켈레톤: 값이 오기 전, 실제 줄과 같은 높이의 자리표시 블록이 은은하게 깜빡인다. */
+  .uw.sk .uh span, .uw.sk .uh b, .uw.sk .pace { display: block; height: 14px; border-radius: 4px; background: var(--line); animation: skpulse 1.4s ease-in-out infinite; }
+  .uw.sk .uh span { width: 9em; }
+  .uw.sk .uh b { width: 2.5em; height: 18px; }
+  .uw.sk .pace { width: 7em; height: 12px; }
+  .uw.sk .bar { opacity: .6; }
+  @keyframes skpulse { 50% { opacity: .45; } }
+  @media (prefers-reduced-motion: reduce) { .uw.sk * { animation: none !important; } }
   .uhint { margin: 0; color: var(--dim); font-size: 14px; }
   dialog label { display: block; margin: 8px 0; font-size: 14px; color: var(--dim); }
   dialog input { display: block; width: 100%; margin-top: 2px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
