@@ -895,19 +895,40 @@ export class Hub {
     return out;
   }
 
-  // 메시지를 보내지 않는 빈 세션을 그 계정으로 띄워 fn(q) 를 돌리고 닫는다.
-  async probe<T>(name: string, fn: (q: Query) => Promise<T>): Promise<T> {
+  // 메시지를 보내지 않는 빈 세션을 그 계정으로 띄운다. 닫는 건 부른 쪽 몫.
+  private openProbe(name: string): Query {
     const account = this.account(name);
-    const q = this.run({
+    return this.run({
       prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
         await new Promise(() => {});
       })(),
       options: { cwd: os.homedir(), pathToClaudeCodeExecutable: cliPath(), env: envFor(account), settingSources: ["user", "project", "local"] },
     });
+  }
+
+  // 빈 세션을 그 계정으로 잠깐 띄워 fn(q) 를 돌리고 닫는다.
+  async probe<T>(name: string, fn: (q: Query) => Promise<T>): Promise<T> {
+    const q = this.openProbe(name);
     try {
       return await fn(q);
     } finally {
       q.close();
+    }
+  }
+
+  // 사용량용 상시 세션: 조회마다 CLI 를 새로 띄우면 1초 넘게 걸려서 계정마다 하나를 열어 두고 재사용한다(재사용하면 0.3초, CLI 안 캐시가 살아 있으면 즉시).
+  // shortcut: 앱이 꺼질 때까지 계정당 빈 CLI 프로세스 하나가 남는다. 부담이 되면 한동안 안 쓸 때 닫게.
+  private warmProbes = new Map<string, Query>();
+  private async warmProbe<T>(name: string, fn: (q: Query) => Promise<T>): Promise<T> {
+    let q = this.warmProbes.get(name);
+    if (!q) this.warmProbes.set(name, (q = this.openProbe(name)));
+    try {
+      return await fn(q);
+    } catch (e) {
+      // 로그인이 바뀌었거나 프로세스가 죽었을 수 있다: 버리고 다음 조회 때 새로 띄운다.
+      if (this.warmProbes.get(name) === q) this.warmProbes.delete(name);
+      q.close();
+      throw e;
     }
   }
 
@@ -930,7 +951,7 @@ export class Hub {
   async usage(name?: string): Promise<Usage[]> {
     const one = async (a: Account): Promise<Usage> => {
       try {
-        const u = await this.probe(a.name, (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
+        const u = await this.warmProbe(a.name, (q) => q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }));
         const plan = u.subscription_type ?? undefined;
         if (!u.rate_limits) return { name: a.name, plan, windows: [] };
         const r = u.rate_limits;
@@ -988,6 +1009,8 @@ export class Hub {
     const account = this.account(name);
     fs.mkdirSync(account.dir, { recursive: true });
     const r = await this.runCli(account, ["auth", "login"], cli);
+    this.warmProbes.get(name)?.close(); // 옛 로그인으로 뜬 사용량 세션은 버린다
+    this.warmProbes.delete(name);
     account.id = accountId(account.dir);
     account.plan = accountPlan(account.dir);
     this.emit("accounts", this.accountStatus());
