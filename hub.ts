@@ -398,6 +398,21 @@ export class Hub {
 
   // /model·/effort·/rename 은 CLI 안에서만 바뀌어 Hub 설정과 어긋나므로 Hub 설정을 바꾼다. 모르는 값이면 null(그대로 CLI 로 보낸다).
   hubCommand(chat: Chat, body: string): string | null {
+    // /clear(별칭 /reset·/new): CLI 처럼 화면을 비우고 새 세션으로 시작한다. 이전 세션 파일은 디스크에 남는다.
+    if (/^\/(clear|reset|new)\s*$/.test(body.trim())) {
+      const rt = this.runtime(chat);
+      if (rt.current || rt.queue.length) {
+        const text = "작업 중에는 /clear 를 쓸 수 없다. 먼저 중단해라.";
+        this.note(chat, { role: "notice", text, level: "warning" });
+        return text;
+      }
+      rt.q?.close();
+      rt.q = null;
+      this.dropTasks(chat);
+      Object.assign(chat, { sessionId: null, messages: [], todos: [], lastCost: undefined });
+      this.changed(chat);
+      return "";
+    }
     const [, cmd, arg = ""] = /^\/(model|effort|rename)\s+(.+)$/s.exec(body.trim()) ?? [];
     const v = arg.trim();
     const model = MODELS.find((m) => m.id === (v === "default" ? "" : v));
@@ -423,7 +438,7 @@ export class Hub {
     const chat = this.find(chatId);
     if (!chat) return Promise.reject(new Error(`no chat ${chatId}`));
     const handled = from ? null : this.hubCommand(chat, body);
-    if (handled) return Promise.resolve(handled);
+    if (handled !== null) return Promise.resolve(handled);
     const sender = from ? this.find(from) : undefined;
     // 제목을 안 정했으면 첫 메시지 첫 줄로.
     if (!chat.title && !chat.messages.some((m) => m.role === "user")) chat.title = body.trim().split("\n")[0].slice(0, 40);
