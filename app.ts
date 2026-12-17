@@ -130,11 +130,9 @@ async function loadUsage() {
   S.usageLoading = true;
   renderAccounts();
   try {
-    // 계정마다 따로 불러 오는 대로 그린다. 가장 느린 계정을 기다리지 않고, 이전 값은 새 값이 올 때까지 그대로 둔다.
-    await Promise.all(S.accounts.map(async (a) => {
-      const [u] = await hub.call("usage", a.name);
-      if (u) S.usage.set(a.name, u), renderAccounts();
-    }));
+    // 스켈레톤을 깔아 둔 채 모든 계정이 끝나길 기다렸다가 한 번에 그린다(하나씩 채우면 화면이 계속 바뀐다). 이전 값이 있으면 그동안 그대로 둔다.
+    const all = await Promise.all(S.accounts.map(async (a) => (await hub.call("usage", a.name))[0]));
+    for (const u of all) if (u) S.usage.set(u.name, u);
   } finally {
     S.usageLoading = false;
     renderAccounts();
