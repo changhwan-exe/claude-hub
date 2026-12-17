@@ -896,13 +896,14 @@ export class Hub {
   }
 
   // 메시지를 보내지 않는 빈 세션을 그 계정으로 띄운다. 닫는 건 부른 쪽 몫.
-  private openProbe(name: string): Query {
+  // bare: 설정·플러그인·MCP 서버를 안 읽는다. 안 그러면 조회 한 번마다 MCP 서버(blender·earshot 등)가 통째로 떠서 PC 전체가 버벅인다.
+  private openProbe(name: string, bare = false): Query {
     const account = this.account(name);
     return this.run({
       prompt: (async function* (): AsyncGenerator<SDKUserMessage> {
         await new Promise(() => {});
       })(),
-      options: { cwd: os.homedir(), pathToClaudeCodeExecutable: cliPath(), env: envFor(account), settingSources: ["user", "project", "local"] },
+      options: { cwd: os.homedir(), pathToClaudeCodeExecutable: cliPath(), env: envFor(account), ...(bare ? { settingSources: [], strictMcpConfig: true, mcpServers: {} } : { settingSources: ["user", "project", "local"] }) },
     });
   }
 
@@ -921,7 +922,7 @@ export class Hub {
   private warmProbes = new Map<string, Query>();
   private async warmProbe<T>(name: string, fn: (q: Query) => Promise<T>): Promise<T> {
     let q = this.warmProbes.get(name);
-    if (!q) this.warmProbes.set(name, (q = this.openProbe(name)));
+    if (!q) this.warmProbes.set(name, (q = this.openProbe(name, true)));
     try {
       return await fn(q);
     } catch (e) {
